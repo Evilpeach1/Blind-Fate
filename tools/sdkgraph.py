@@ -20,7 +20,7 @@ PROJECTS = {
     "blind-fate-hooks": ("sdk/hooks", ("pluggy>=1.6,<2",)),
     "blind-fate-bridge": (
         "sdk/bridge",
-        ("blind-fate-sdk>=2,<3", "blind-fate-hooks>=1.1,<2", "blind-fate>=0.4.1,<0.5", "pluggy>=1.6,<2"),
+        ("blind-fate-sdk>=2,<3", "blind-fate-hooks>=1.1,<2", "blind-fate>=0.4.2,<0.5", "pluggy>=1.6,<2"),
     ),
 }
 LICENSE_NAME = "MIT"

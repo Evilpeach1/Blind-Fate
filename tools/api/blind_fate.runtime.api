@@ -52,9 +52,9 @@ blind_fate.runtime.Runtime(Generic)
     stats(self) -> blind_fate.runtime.contracts.Stats
 blind_fate.runtime.StaleWriterError(StorageError)
 blind_fate.runtime.Stats(object)
-    fields committed counts last_offset worker_pid worker_total_ns storage_total_ns slowest_ns last_error closed startup_mode startup_replay_rows
-    frozen=True slots=('committed', 'counts', 'last_offset', 'worker_pid', 'worker_total_ns', 'storage_total_ns', 'slowest_ns', 'last_error', 'closed', 'startup_mode', 'startup_replay_rows')
-    __init__(self, committed: int, counts: tuple[tuple[str, int], ...], last_offset: int, worker_pid: int, worker_total_ns: int, storage_total_ns: int, slowest_ns: int, last_error: str | None, closed: bool, startup_mode: str = 'empty', startup_replay_rows: int = 0) -> None
+    fields committed counts last_offset worker_pid worker_total_ns storage_total_ns slowest_ns last_error closed startup_mode startup_replay_rows worker_replacements last_replacement_error
+    frozen=True slots=('committed', 'counts', 'last_offset', 'worker_pid', 'worker_total_ns', 'storage_total_ns', 'slowest_ns', 'last_error', 'closed', 'startup_mode', 'startup_replay_rows', 'worker_replacements', 'last_replacement_error')
+    __init__(self, committed: int, counts: tuple[tuple[str, int], ...], last_offset: int, worker_pid: int, worker_total_ns: int, storage_total_ns: int, slowest_ns: int, last_error: str | None, closed: bool, startup_mode: str = 'empty', startup_replay_rows: int = 0, worker_replacements: int = 0, last_replacement_error: str | None = None) -> None
 blind_fate.runtime.StorageError(HostError)
 blind_fate.runtime.Store(Protocol)
     __init__(self, *args, **kwargs)

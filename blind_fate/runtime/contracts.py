@@ -99,6 +99,8 @@ class Stats:
     closed: bool
     startup_mode: str = "empty"
     startup_replay_rows: int = 0
+    worker_replacements: int = 0
+    last_replacement_error: str | None = None
 
 
 class Store(Protocol):

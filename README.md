@@ -62,6 +62,8 @@ Send replaceable frames to `Latest`. Reserve `Runtime` for events that must surv
 
 The default `Journal` replays the full history at startup. Worker startup and rule replay are bounded by `startup_ms`, while Store opening and checkpoint or digest I/O are not covered by that worker deadline. For long histories, explicitly use `CheckpointJournal` or a revisioned `VerifiedJournal`. Inspect `Runtime.stats().startup_mode` and `startup_replay_rows` to see the actual startup path and how many records reran their rules. These modes still read history to check continuity or integrity.
 
+`Runtime.stats().worker_replacements` reports successful worker recovery events for operational monitoring.
+
 ## Extend an existing application
 
 Install the optional packages with `python -m pip install ./sdk ./sdk/hooks ./sdk/bridge`. Discover providers with `blind-fate-modules list`. Only explicitly selected modules run. The [report example](examples/report/) reads committed results in a separate process. Installing it leaves the writer and its database unchanged. [Plugin guide](docs/plugins.md) covers names, contracts and removal.

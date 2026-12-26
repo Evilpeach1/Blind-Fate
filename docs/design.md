@@ -4,10 +4,10 @@
 
 | 发行包 | 版本 | 直接依赖 |
 | --- | --- | --- |
-| blind-fate | 0.4.1 | 无 |
+| blind-fate | 0.4.2 | 无 |
 | blind-fate-sdk | 2.0.0 | 无 |
 | blind-fate-hooks | 1.1.0 | pluggy>=1.6,<2 |
-| blind-fate-bridge | 2.1.0 | blind-fate-sdk>=2,<3、blind-fate-hooks>=1.1,<2、blind-fate>=0.4.1,<0.5、pluggy>=1.6,<2 |
+| blind-fate-bridge | 2.1.0 | blind-fate-sdk>=2,<3、blind-fate-hooks>=1.1,<2、blind-fate>=0.4.2,<0.5、pluggy>=1.6,<2 |
 
 支持 Python 3.12 和 3.13。核心与可选运行层同包，SQLite 来自标准库。独立开发模块只装 SDK，声明钩子只装 hooks。桥接层装配这三者。示例 blind-fate-report 1.0.0 仅供本地安装，不发布。
 

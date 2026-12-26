@@ -96,6 +96,8 @@ class Runtime(Generic[S, V, E]):
         self._worker_ns = self._storage_ns = self._slowest = 0
         self._startup_mode = "empty"
         self._startup_replay_rows = 0
+        self._worker_replacements = 0
+        self._last_replacement_error: str | None = None
         self._worker: Worker | None = None
         with ExitStack() as stack:
             self._store: Store = store_factory(path, self._codec.encode(plugin.config))
@@ -239,6 +241,8 @@ class Runtime(Generic[S, V, E]):
                 self._closed,
                 self._startup_mode,
                 self._startup_replay_rows,
+                self._worker_replacements,
+                self._last_replacement_error,
             )
 
     def _candidate(self, item: Sample | Gap, previous: Snapshot[S, V]) -> Response[S, V, E]:
@@ -298,8 +302,10 @@ class Runtime(Generic[S, V, E]):
                 rows, encoded, tip, head = self._prepare(items)
             except Exception as exc:
                 self._last_error = type(exc).__name__
+                self._last_replacement_error = type(exc).__name__
                 try:
                     self._replace_worker()
+                    self._worker_replacements += 1
                 except BaseException as replacement_error:
                     try:
                         self._stop()

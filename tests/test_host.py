@@ -312,6 +312,8 @@ class Host(TestCase):
             self.assertEqual(host.snapshot().offset, 1)
             self.assertFalse(host.stats().closed)
             self.assertNotEqual(host.stats().worker_pid, old_pid)
+            self.assertEqual(host.stats().worker_replacements, 1)
+            self.assertEqual(host.stats().last_replacement_error, "DeadlineError")
             accepted = host.accept(sample(3))
             self.assertEqual(accepted.notes, ("sequence_gap",))
             self.assertEqual(accepted.events, (7, False))

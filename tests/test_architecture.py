@@ -285,7 +285,7 @@ class Architecture(TestCase):
                     'packages = ["blind_fate_sdk", "blind_fate"]',
                 ),
                 ("examples/report/pyproject.toml", "blind-fate-sdk>=2,<3", "blind-fate>=0.4.1,<0.5"),
-                ("blind_fate/__init__.py", '"0.4.1"', '"0.4.2"'),
+                ("blind_fate/__init__.py", '"0.4.2"', '"0.4.3"'),
                 ("docs/design.md", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
