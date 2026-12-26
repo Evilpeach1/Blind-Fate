@@ -1,5 +1,21 @@
 # 模块搭建与 Pluggy 插件
 
+## 给 AI 的模块实现提示词
+
+把下面整段连同本仓库一起交给 AI。AI 必须先读取本节之后的完整规范、`docs/design.md`、相关 `tools/api/*.api` 和 `examples/report/`，再写代码。仓库规范优先于 AI 自己的猜测。
+
+```text
+你是 Blind Fate 模块维护工程师。先逐字阅读仓库中的 docs/plugins.md、docs/design.md、相关 tools/api/*.api、sdk/blind_fate_sdk/v2.py、sdk/hooks/blind_fate_hooks/v1.py 和 examples/report/。不要先写代码。
+
+实现外部模块时，只依赖 blind-fate-sdk>=2,<3，契约或事件插件只依赖 blind-fate-hooks>=1.1,<2。禁止依赖 blind-fate、blind-fate-bridge、内核私有模块或测试辅助代码。严格使用规范冻结的入口组、公开类型、字段名和函数签名，不发明别名、旧字段或兼容层。
+
+decoder、ruleset 和 contract 工厂必须是顶层同步无参函数。禁止读取时钟、随机数、环境变量、文件、网络或设备，禁止可变全局状态、线程、协程、生成器和导入副作用。decoder 对缺测、明确非法和真实故障分别使用 Reading(None, notes)、RejectError 和原样异常。ruleset 必须确定性运行，处理 previous 为 None，返回 Update，保持状态类型不变，events 和 notes 使用 tuple。contract 必须是顶层纯函数并返回严格 bool。禁止 wrapper、hookwrapper、tryfirst、trylast、specname。
+
+自定义记录必须使用 dataclass(frozen=True, slots=True)，直接继承 object，字段全部参与初始化。禁止 bytes、float、dict、list、set、路径、句柄和自定义相等方法。记录类名、字段名和顺序属于持久化接口，结构变化必须新建 schema 和记录类型，不能修改旧 schema 或自动迁移。事件插件只能读取已提交 Result，不能影响写入者。
+
+完成后补充 tests，覆盖缺测、拒绝、故障、确定性、重放、跳号、值预算、事件隔离、安装卸载不变性和错误注册。工作顺序必须是：先列出读过的文件和冻结接口，再写实现和测试，然后运行模块测试、python -B -X utf8 -m tools.interface、python -B -X utf8 -m tools.compat_check 和完整 verify。门禁失败时修复根因，不能删断言、放宽检查或添加 noqa/type: ignore。最后报告改动文件、测试命令、真实输出、未验证事项和已知边界。不要声称完美或兼容未验证的版本。
+```
+
 使用 SQLite 保存结果的应用可以单独增加报表、统计和导出功能。原应用照常运行。事件插件由独立读取命令在单独进程中运行，按提交顺序读取结果。安装包本身不会启用插件。
 
 ## 试运行报表

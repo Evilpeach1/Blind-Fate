@@ -1,8 +1,10 @@
 # Changelog
 
+
 ## blind-fate 0.4.2
 
 - Add `Runtime.stats().worker_replacements` and `last_replacement_error` for worker recovery monitoring without changing result or storage semantics.
+- Add a copyable AI implementation prompt to the plugin guide.
 - Clarify that `startup_ms` covers worker startup and rule replay, not Store I/O or digest verification.
 
 ## blind-fate 0.4.1
