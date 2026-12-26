@@ -1,16 +1,8 @@
 # Blind Fate
 
-<p align="center">
-  <img src="docs/blind-fate-banner.svg" alt="Blind Fate：为 AI 编写的 Python 项目提供状态与事件内核" width="100%">
-</p>
-
-我做 Blind Fate，是想解决 AI 协助开发里的一个维护问题：功能改了很多轮，模型也换过，过些时候回来，很难说清当前状态是怎么来的、哪些规则还在生效。Blind Fate 是一个 Python 状态与事件内核，把输入顺序、状态变化和已提交结果放进 SQLite 日志，重启时可以重放核对。
-
-它不能替应用作者定义业务规则，也不会让不可信插件变安全。每份历史只允许一个写入者，日志只追加。项目目前支持 Python 3.12 和 3.13，尚未提供多机复制。先看限制，再决定是否适合你的项目。
+Blind Fate 是单机、单写者的 Python 状态内核。它裁决输入顺序，调用可信模块生成不可变状态、回执与事件，并能从快照和历史逐条核对结果。
 
 [English](README.md) · [设计、限额和恢复](docs/design.md) · [插件规范](docs/plugins.md) · [变更记录](CHANGELOG.md)
-
-如果你也在长期维护 AI 协助开发的项目，欢迎跑一下下面的示例，告诉我哪里不清楚或不好用。推广和发布计划见[这里](docs/promotion.md)。
 
 ## 从安装到恢复
 
