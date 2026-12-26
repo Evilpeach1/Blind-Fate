@@ -3,6 +3,7 @@
 import json
 from dataclasses import dataclass, fields, is_dataclass
 from decimal import Context, Decimal
+from types import MappingProxyType
 from typing import Any
 
 from blind_fate import (
@@ -11,7 +12,7 @@ from blind_fate import (
     EventId,
     Gap,
     Header,
-    Invalid,
+    InvalidError,
     Observation,
     Point,
     Result,
@@ -19,27 +20,30 @@ from blind_fate import (
     Snapshot,
     Source,
 )
+from blind_fate.limits import MAX_RECORD_BYTES
 from blind_fate.validation import validate_record
 
-from .contracts import MAX_RECORD_BYTES, FormatError
+from .contracts import FormatError
 
 type Layout = tuple[str, tuple[str, ...]]
 
 # 存储格式 2 的字段规范：类型标识 = "blind_fate.<类名>"，键名 = Python 字段名，顺序 = 本表（即声明顺序）。
 # 修改此表、字段名或顺序都必须升级 SQLite 文件格式；没有历史别名映射。
-_FIELDS: dict[type[object], tuple[str, ...]] = {
-    Source: ("run", "scope", "generation", "name", "kind"),
-    SessionConfig: ("source", "revision"),
-    Point: ("sequence", "sampled_ms"),
-    Header: ("source", "sequence", "sampled_ms"),
-    Gap: ("reason",),
-    Observation: ("config", "point", "value"),
-    Decoded: ("value", "notes"),
-    Entry: ("config", "offset", "header", "decoded", "fault"),
-    EventId: ("config", "sequence", "index"),
-    Result: ("entry", "status", "notes", "state", "events"),
-    Snapshot: ("config", "offset", "highest_sequence", "highest_ms", "state", "stopped", "previous"),
-}
+_FIELDS: MappingProxyType[type[object], tuple[str, ...]] = MappingProxyType(
+    {
+        Source: ("run", "scope", "generation", "name", "kind"),
+        SessionConfig: ("source", "revision"),
+        Point: ("sequence", "sampled_ms"),
+        Header: ("source", "sequence", "sampled_ms"),
+        Gap: ("reason",),
+        Observation: ("config", "point", "value"),
+        Decoded: ("value", "notes"),
+        Entry: ("config", "offset", "header", "decoded", "fault"),
+        EventId: ("config", "sequence", "index"),
+        Result: ("entry", "status", "notes", "state", "events"),
+        Snapshot: ("config", "offset", "highest_sequence", "highest_ms", "state", "stopped", "previous"),
+    }
+)
 
 
 def _layout(cls: type[object]) -> Layout:
@@ -63,7 +67,7 @@ def _layout(cls: type[object]) -> Layout:
 def _custom_layout(cls: type[object]) -> Layout:
     try:
         names = validate_record(cls)
-    except Invalid as exc:
+    except InvalidError as exc:
         raise FormatError("invalid_record") from exc
     return "record." + cls.__name__, names
 

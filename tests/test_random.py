@@ -53,7 +53,7 @@ def inputs(steps):
 
 
 class Property(TestCase):
-    @settings(max_examples=700, deadline=None, derandomize=True, database=None)
+    @settings(max_examples=16384, deadline=None, derandomize=True, database=None)
     @given(
         st.lists(
             st.tuples(

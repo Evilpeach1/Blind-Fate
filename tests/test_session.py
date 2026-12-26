@@ -4,13 +4,13 @@ from dataclasses import FrozenInstanceError, replace
 from unittest import TestCase
 
 from blind_fate import (
-    Busy,
+    BusyError,
     Change,
-    Closed,
+    ClosedError,
     Decoded,
     EventId,
     Gap,
-    Invalid,
+    InvalidError,
     Sample,
     Session,
     SessionConfig,
@@ -32,14 +32,14 @@ class SessionTests(TestCase):
             dict(kind="device"),
             dict(name="a" * 129),
         ):
-            with self.subTest(kw=kw), self.assertRaises(Invalid):
+            with self.subTest(kw=kw), self.assertRaises(InvalidError):
                 replace(SOURCE, **kw)
         for rev in ("", "V 1", "v" * 65):
-            with self.assertRaises(Invalid):
+            with self.assertRaises(InvalidError):
                 SessionConfig(SOURCE, rev)
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             Session(None, read, Counter())
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             Gap("fatal input")
 
     def test_equal_clock_is_allowed(self):
@@ -115,11 +115,11 @@ class SessionTests(TestCase):
         before = s.snapshot()
         for item in (None, 1, {}, {"a": 1}, "x", object(), Sample(None, 1, 1, b"x")):
             with self.subTest(item=item):
-                with self.assertRaisesRegex(Invalid, "^invalid_input$"):
+                with self.assertRaisesRegex(InvalidError, "^invalid_input$"):
                     s.accept(item)
                 self.assertEqual(s.snapshot(), before)
         first = s.accept(sample(1))
-        with self.assertRaisesRegex(Invalid, "^invalid_input$"):
+        with self.assertRaisesRegex(InvalidError, "^invalid_input$"):
             s.accept(None)
         second = s.accept(sample(2))
         self.assertEqual((second.entry.offset, second.events), (2, (7, True)))
@@ -178,7 +178,7 @@ class SessionTests(TestCase):
     def test_busy_is_not_a_lost_input(self):
         def decode(item):
             for op in (lambda: s.accept(sample(8)), s.snapshot, s.close):
-                with self.assertRaises(Busy):
+                with self.assertRaises(BusyError):
                     op()
             return read(item)
 
@@ -187,7 +187,7 @@ class SessionTests(TestCase):
         self.assertEqual(s.accept(sample(2)).events, (7, True))
         self.assertEqual(s.close(), s.close())
         self.assertTrue(s.snapshot().stopped)
-        with self.assertRaises(Closed):
+        with self.assertRaises(ClosedError):
             s.accept(sample(3))
 
     def test_swap_domain_without_changing_runtime(self):

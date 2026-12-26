@@ -30,12 +30,12 @@ class Read:
         frame = api.Frame(to_sdk(sample.source), sample.sequence, sample.sampled_ms, sample.content)
         try:
             result = self.plugin.decode(frame)
-        except api.Reject:
-            raise core.Invalid("decoder_rejected") from None
+        except api.RejectError:
+            raise core.InvalidError("decoder_rejected") from None
         if type(result) is not api.Reading:
             raise TypeError("expected_sdk_reading")
         if result.value is not None and not valid(self.policy, result.value):
-            raise core.Invalid("contract_rejected")
+            raise core.InvalidError("contract_rejected")
         return core.Decoded(result.value, result.notes)
 
 
@@ -55,12 +55,12 @@ class Apply(VersionedRules):
         if not valid(self.policy, current.value) or (
             previous is not None and not valid(self.policy, previous.value)
         ):
-            raise core.Invalid("historical_contract_violation")
+            raise core.InvalidError("historical_contract_violation")
         prior = observe(previous) if previous is not None else None
         try:
             result = self.plugin.rules.advance(state, prior, observe(current))
-        except api.Reject:
-            raise core.Invalid("rule_rejected") from None
+        except api.RejectError:
+            raise core.InvalidError("rule_rejected") from None
         if type(result) is not api.Update:
             raise TypeError("expected_sdk_update")
         return core.Change(result.state, result.events, result.notes)

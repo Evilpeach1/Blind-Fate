@@ -7,7 +7,7 @@ from .catalog import ModuleError, Provider, providers, query
 if TYPE_CHECKING:
     from .assembly import connect
 
-__all__ = ["ModuleError", "Provider", "connect", "providers", "query"]
+__all__ = ("ModuleError", "Provider", "connect", "providers", "query")
 
 
 def __getattr__(name: str) -> object:
@@ -21,3 +21,6 @@ def __getattr__(name: str) -> object:
 
 def __dir__() -> list[str]:
     return sorted(__all__)
+
+
+__version__ = "2.1.0"

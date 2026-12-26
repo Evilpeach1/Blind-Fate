@@ -6,10 +6,19 @@ build-backend = "setuptools.build_meta"
 name = "blind-fate-report"
 version = "1.0.0"
 requires-python = ">=3.12,<3.14"
-dependencies = ["blind-fate-hooks>=1.1,<2"]
+dependencies = ["blind-fate-hooks>=1.1,<2", "blind-fate-sdk>=2,<3"]
+
+[project.entry-points."blind_fate.decoder.v2"]
+"sensor.level" = "blind_fate_report:decoder"
+
+[project.entry-points."blind_fate.rules.v2"]
+"sensor.level" = "blind_fate_report:ruleset"
+
+[project.entry-points."blind_fate.contract.v1"]
+"sensor.level.v1" = "blind_fate_report:contract_plugin"
 
 [project.entry-points."blind_fate.events.v1"]
-report = "blind_fate_report"
+report = "blind_fate_report:report"
 
 [tool.setuptools]
 py-modules = ["blind_fate_report"]

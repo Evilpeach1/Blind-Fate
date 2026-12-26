@@ -5,17 +5,29 @@ from dataclasses import fields, is_dataclass
 from decimal import Decimal
 from re import fullmatch
 
+from .limits import (
+    CODE_PATTERN,
+    MAX_BITS,
+    MAX_DEPTH,
+    MAX_DIGITS,
+    MAX_EXPONENT,
+    MAX_NODES,
+    MAX_NOTES,
+    MAX_STAMP,
+    MAX_TEXT,
+)
 
-class Invalid(ValueError):
+
+class InvalidError(ValueError):
     """调用方可修正的无效输入。"""
 
 
 def natural(value: object) -> bool:
-    return type(value) is int and 0 <= value < 2**63
+    return type(value) is int and 0 <= value <= MAX_STAMP
 
 
 def code(value: object) -> bool:
-    return type(value) is str and fullmatch(r"[a-z][a-z0-9._-]{0,63}", value) is not None
+    return type(value) is str and fullmatch(CODE_PATTERN, value) is not None
 
 
 def valid_text(value: str, limit: int) -> bool:
@@ -28,8 +40,8 @@ def valid_text(value: str, limit: int) -> bool:
 
 
 def check_notes(notes: tuple[str, ...], *, reserved: int = 0) -> None:
-    if type(notes) is not tuple or len(notes) + reserved > 64 or not all(map(code, notes)):
-        raise Invalid("invalid_notes")
+    if type(notes) is not tuple or len(notes) + reserved > MAX_NOTES or not all(map(code, notes)):
+        raise InvalidError("invalid_notes")
 
 
 def record_fields(cls: type[object], *, init: bool = False) -> tuple[str, ...]:
@@ -39,13 +51,20 @@ def record_fields(cls: type[object], *, init: bool = False) -> tuple[str, ...]:
         or cls.__bases__ != (object,)
         or not vars(cls)["__dataclass_params__"].frozen
     ):
-        raise Invalid("opaque_value")
+        raise InvalidError("opaque_value")
+    # CPython 3.12/3.13 generate dataclass equality in a synthetic code object.
+    equality = vars(cls).get("__eq__")
+    if (
+        equality is not None
+        and getattr(getattr(equality, "__code__", None), "co_filename", None) != "<string>"
+    ):
+        raise InvalidError("custom_equality")
     attributes = fields(cls)
     if init and any(not field.init for field in attributes):
-        raise Invalid("non_init_fields")
+        raise InvalidError("non_init_fields")
     names = tuple(f.name for f in attributes)
     if vars(cls).get("__slots__") != names or cls.__dictoffset__:
-        raise Invalid("hidden_storage")
+        raise InvalidError("hidden_storage")
     return names
 
 
@@ -58,19 +77,23 @@ def _names(cls: type[object], shapes: dict[int, tuple[str, ...]]) -> tuple[str, 
 
 def _scalar(value: object) -> bool:
     if type(value) is int:
-        return value.bit_length() <= 128
+        return value.bit_length() <= MAX_BITS
     if type(value) is bool or value is None:
         return True
     if type(value) is str:
-        return valid_text(value, 1024)
+        return valid_text(value, MAX_TEXT)
     if type(value) is Decimal:
-        return value.is_finite() and abs(value.adjusted()) <= 128 and len(value.as_tuple().digits) <= 64
+        return (
+            value.is_finite()
+            and abs(value.adjusted()) <= MAX_EXPONENT
+            and len(value.as_tuple().digits) <= MAX_DIGITS
+        )
     return False
 
 
 def _reserve(budget: int, depth: int, count: int) -> int:
-    if count > budget or count and depth >= 16:
-        raise Invalid("value_limit")
+    if count > budget or count and depth >= MAX_DEPTH:
+        raise InvalidError("value_limit")
     return budget - count
 
 
@@ -101,7 +124,18 @@ def _visit(
 def immutable(value: object, *, project: Callable[[object], object] | None = None) -> None:
     """仅在单次遍历内复用类型信息。逐一检查实际值，结束时释放元数据。"""
     if not _scalar(value):
-        _visit(value, 4095, 0, {}, project)
+        _visit(value, MAX_NODES - 1, 0, {}, project)
+
+
+def validate_change(
+    state: object, events: tuple[object, ...], *, project: Callable[[object], object] | None = None
+) -> None:
+    """Two roots, one budget. Each root starts at depth zero."""
+    shapes: dict[int, tuple[str, ...]] = {}
+    remaining = MAX_NODES - 2
+    if not _scalar(state):
+        remaining = _visit(state, remaining, 0, shapes, project)
+    _visit(events, remaining, 0, shapes, project)
 
 
 def identical(left: object, right: object) -> bool:

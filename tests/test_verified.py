@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from blind_fate import Diverged, Session, Unavailable
+from blind_fate import DivergedError, Session, UnavailableError
 from blind_fate.runtime import (
     CheckpointJournal,
     FormatError,
@@ -16,7 +16,7 @@ from blind_fate.runtime import (
     VerifiedJournal,
     VerifiedStore,
     VersionedRules,
-    WorkerLost,
+    WorkerLostError,
 )
 
 from .support import CONFIG, Counter, read, sample
@@ -36,7 +36,7 @@ class Audited(Counter, VersionedRules):
 
 class Offline(Audited):
     def advance(self, state, previous, current):
-        raise Unavailable("offline")
+        raise UnavailableError("offline")
 
 
 class MemoryStore(SharedStore):
@@ -109,14 +109,14 @@ class Recovery(TestCase):
             inputs = tuple(sample(i) for i in range(1, 33))
             rows = tuple(live.accept(item) for item in inputs)
             saved = live.snapshot()
-        with self.assertRaises(Unavailable):
+        with self.assertRaises(UnavailableError):
             Session.recover(CONFIG, read, Offline("a"), rows, expected=saved)
         with TemporaryDirectory() as folder:
             path = Path(folder) / "replay.db"
             with Runtime(Plugin(CONFIG, read, Counter()), path) as host:
                 host.accept_many(inputs)
             original = path.read_bytes()
-            with self.assertRaises(WorkerLost):
+            with self.assertRaises(WorkerLostError):
                 Runtime(Plugin(CONFIG, read, Offline("a")), path, store_factory=VerifiedJournal)
             self.assertEqual(path.read_bytes(), original)
             with Runtime(Plugin(CONFIG, read, Audited("a")), path, store_factory=VerifiedJournal) as host:
@@ -125,15 +125,15 @@ class Recovery(TestCase):
 
     def test_unavailable_does_not_consume_input(self):
         def broken(item):
-            raise Unavailable()
+            raise UnavailableError()
 
         class Lost(Counter):
             def advance(self, *args):
-                raise Unavailable()
+                raise UnavailableError()
 
         for decoder, fn in ((broken, Counter()), (read, Lost())):
             s = Session(CONFIG, decoder, fn)
-            with self.assertRaises(Unavailable):
+            with self.assertRaises(UnavailableError):
                 s.accept(sample(1))
             self.assertEqual(s.snapshot().offset, 0)
 
@@ -142,7 +142,7 @@ class Recovery(TestCase):
         with closing(Session(CONFIG, read, rules)) as host:
             host.accept(sample(1))
             snap = host.snapshot()
-        with self.assertRaisesRegex(Diverged, "full_replay_required"):
+        with self.assertRaisesRegex(DivergedError, "full_replay_required"):
             Session.resume(CONFIG, read, rules, (), base=snap, expected=snap)
 
     def test_verified_store_binds_before_load_and_confirms_only_after_success(self):
@@ -159,10 +159,16 @@ class Recovery(TestCase):
         self.assertEqual(store.calls, [])
         with open_as(Audited("a")) as first:
             self.assertEqual(first.snapshot(), saved)
+            self.assertEqual(first.stats().startup_mode, "full_replay")
+            self.assertEqual(first.stats().startup_replay_rows, 1)
         self.assertEqual(store.calls, [("bind", "a"), ("load", 1), ("confirm", 1)])
         with open_as(Audited("a", 2)) as fast:
             self.assertEqual(fast.snapshot(), saved)
-        self.assertEqual(store.calls, [("bind", "a"), ("load", 1), ("confirm", 1)])
+            self.assertEqual(fast.stats().startup_mode, "verified_checkpoint")
+            self.assertEqual(fast.stats().startup_replay_rows, 0)
+        with open_as(Audited("", 0)) as fallback:
+            self.assertEqual(fallback.stats().startup_mode, "verified_fallback")
+            self.assertEqual(fallback.stats().startup_replay_rows, 1)
         with self.assertRaises(FormatError):
             open_as(Audited("b", 2))
         self.assertEqual(store.calls, [("bind", "b"), ("load", 1)])

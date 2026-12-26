@@ -2,7 +2,7 @@ import weakref
 from dataclasses import replace
 from unittest import TestCase
 
-from blind_fate import Decoded, Diverged, Gap, Invalid, Session
+from blind_fate import Decoded, DivergedError, Gap, InvalidError, Session
 
 from .support import CONFIG, Counter, Edge, new, read, sample
 
@@ -17,7 +17,7 @@ class Review(TestCase):
         self.assertEqual(before.messages(), ())
         other = new().accept(sample(91))
         self.assertNotEqual(first.messages()[0][0], other.messages()[0][0])
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             replace(before, events=(1,)).messages()
 
     def test_changed_predecessor_cannot_change_next_step(self):
@@ -27,13 +27,13 @@ class Review(TestCase):
         s = Session(CONFIG, decode, Edge())
         row = s.accept(sample(1, b"1"))
         altered = replace(row, entry=replace(row.entry, decoded=Decoded(False)))
-        with self.assertRaisesRegex(Diverged, "checkpoint_mismatch"):
+        with self.assertRaisesRegex(DivergedError, "checkpoint_mismatch"):
             Session.recover(CONFIG, decode, Edge(), [altered], expected=s.snapshot())
 
     def test_closed_checkpoint_cannot_reopen(self):
         s = new()
         rows = [s.accept(sample(1))]
-        with self.assertRaisesRegex(Diverged, "invalid_checkpoint"):
+        with self.assertRaisesRegex(DivergedError, "invalid_checkpoint"):
             Session.recover(CONFIG, read, Counter(), rows, expected=s.close())
 
     def test_close_releases_plugin_instances(self):
@@ -54,7 +54,7 @@ class Review(TestCase):
         s = new()
         row = s.accept(sample(1))
         unexpected = replace(row, entry=replace(row.entry, config=replace(CONFIG, revision="counter.v2")))
-        with self.assertRaisesRegex(Diverged, "mismatch_at_1"):
+        with self.assertRaisesRegex(DivergedError, "mismatch_at_1"):
             Session.recover(CONFIG, read, Counter(), [unexpected], expected=s.snapshot())
 
     def test_visibility_of_scope_does_not_open_a_device(self):

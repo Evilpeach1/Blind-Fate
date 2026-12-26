@@ -4,25 +4,25 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
-__all__ = [
+__all__ = (
     "Decoder",
     "Frame",
     "Observation",
     "Reading",
-    "Reject",
+    "RejectError",
     "Rules",
     "Ruleset",
     "Source",
     "Update",
-]
+)
 
 S = TypeVar("S")
 V = TypeVar("V")
 E = TypeVar("E")
 
 
-class Reject(ValueError):
-    """A known invalid input. Runtime faults must not be translated to Reject."""
+class RejectError(ValueError):
+    """A known invalid input. Runtime faults must not be translated to RejectError."""
 
 
 @dataclass(frozen=True, slots=True)

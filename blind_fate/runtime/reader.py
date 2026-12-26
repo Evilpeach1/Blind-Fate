@@ -4,13 +4,14 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from blind_fate import Invalid, Result, SessionConfig
+from blind_fate import InvalidError, Result, SessionConfig
+from blind_fate.limits import DEFAULT_PAGE, MAX_PAGE, MAX_RECORD_BYTES, MAX_STAMP
 
 from .codec import ReaderCodec, Record
-from .contracts import APP_ID, FORMAT_VERSION, MAX_RECORD_BYTES, FormatError, StorageError
+from .contracts import APP_ID, FORMAT_VERSION, FormatError, StorageError
 from .history import decode_result
 
-__all__ = ["Reader", "Record"]
+__all__ = ("Reader", "Record")
 
 
 def _fields(value: object) -> object:
@@ -48,8 +49,51 @@ def _read(path: Path, after: int | None = None) -> tuple[bytes, int, bytes | Non
         raise StorageError("journal_read") from exc
 
 
+def _read_page(
+    path: Path, after: int, limit: int, identity_expected: bytes, previous_count: int
+) -> tuple[int, tuple[bytes, ...]]:
+    uri = path.as_uri() + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.75, isolation_level=None)) as db:
+            identity, count, _ = _query(db, None)
+            if identity != identity_expected:
+                raise FormatError("config_mismatch")
+            if count < previous_count:
+                raise FormatError("truncated_journal")
+            if after > count:
+                raise InvalidError("invalid_page")
+            target = min(count, after + limit)
+            values = []
+            used = 0
+            expected = after + 1
+            complete = True
+            cursor = db.execute(
+                "SELECT n,body FROM log WHERE n>? AND n<=? ORDER BY n LIMIT ?",
+                (after, target, limit),
+            )
+            with closing(cursor):
+                for offset, body in cursor:
+                    if (
+                        offset != expected
+                        or type(body) is not bytes
+                        or not 0 < len(body) <= MAX_RECORD_BYTES
+                    ):
+                        raise FormatError("journal_gap")
+                    if used + len(body) > MAX_RECORD_BYTES:
+                        complete = False
+                        break
+                    values.append(body)
+                    used += len(body)
+                    expected += 1
+            if complete and expected <= target:
+                raise FormatError("journal_gap")
+            return count, tuple(values)
+    except sqlite3.Error as exc:
+        raise StorageError("journal_read") from exc
+
+
 class Reader:
-    """绑定到指定会话。每次只取一条记录，调用方保留上次成功处理的位置。"""
+    """绑定到指定会话。每页在一个只读事务内读取，返回前释放连接。"""
 
     def __init__(self, path: Path):
         self._path = path.resolve()
@@ -77,13 +121,20 @@ class Reader:
 
     def read(self, after: int = 0) -> Result[object, object, object] | None:
         """返回 after 之后的一条记录。已读到末尾时返回 None。"""
-        if type(after) is not int or not 0 <= after < 2**63:
-            raise Invalid("invalid_page")
-        count, body = self._get(after)
-        if after > count:
-            raise Invalid("invalid_page")
-        if after == count:
-            return None
-        if body is None:
-            raise FormatError("journal_gap")
-        return decode_result(self._codec, body, self._config, after + 1, project=_fields)
+        rows = self.read_many(after, 1)
+        return rows[0] if rows else None
+
+    def read_many(
+        self, after: int = 0, limit: int = DEFAULT_PAGE
+    ) -> tuple[Result[object, object, object], ...]:
+        """返回 after 之后的一页记录，并释放读取连接。"""
+        if type(after) is not int or not 0 <= after <= MAX_STAMP:
+            raise InvalidError("invalid_page")
+        if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
+            raise InvalidError("invalid_page")
+        count, bodies = _read_page(self._path, after, limit, self._identity, self._offset)
+        self._offset = count
+        return tuple(
+            decode_result(self._codec, body, self._config, after + index, project=_fields)
+            for index, body in enumerate(bodies, 1)
+        )

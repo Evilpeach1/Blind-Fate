@@ -7,10 +7,11 @@ from multiprocessing import context, get_context, parent_process
 from threading import Thread
 from typing import Any, Protocol
 
-from blind_fate import Diverged, Gap, Result, Rules, Sample, Session, Snapshot
+from blind_fate import DivergedError, FullReplay, Gap, Result, Rules, Sample, Session, Snapshot
+from blind_fate.limits import MAX_RECORD_BYTES
 
 from .codec import Codec
-from .contracts import MAX_RECORD_BYTES, FormatError, Plugin, VersionedRules, WorkerLost, check_commit
+from .contracts import FormatError, Plugin, WorkerLostError, check_commit
 from .deadline import Watchdog
 
 
@@ -31,7 +32,7 @@ class _WindowsPipe:
     def __reduce__(self) -> tuple[type[Port], tuple[int]]:
         process = context.get_spawning_popen()
         if process is None:
-            raise WorkerLost("spawn_required")
+            raise WorkerLostError("spawn_required")
         return type(self.port), (process.duplicate_for_child(self.port.fileno()),)
 
 
@@ -48,7 +49,7 @@ def _results(codec: Codec, rows: Iterator[bytes]) -> Iterator[Result[Any, Any, A
 
 
 class _ReplayRules:
-    """Delegate only after the owning runtime verified the checkpoint for this revision."""
+    """Allow resume from a checkpoint explicitly trusted by the owning runtime."""
 
     def __init__(self, rules: Rules[Any, Any, Any]):
         self.initial = rules.initial
@@ -62,7 +63,7 @@ def _start(port: Port, plugin: Plugin[Any, Any, Any], codec: Codec) -> Session[A
     base = port.recv_bytes(MAX_RECORD_BYTES)
     rows = _wire_rows(port)
     rules = plugin.rules
-    if base and isinstance(rules, VersionedRules):
+    if base and isinstance(rules, FullReplay):
         rules = _ReplayRules(rules)
     try:
         return Session.resume(
@@ -112,7 +113,7 @@ def serve(port: Port, plugin: Plugin[Any, Any, Any]) -> None:
             _run(port, plugin)
         except (EOFError, OSError):
             return
-        except (FormatError, Diverged):
+        except (FormatError, DivergedError):
             port.send_bytes(b"!format")
         except Exception:
             port.send_bytes(b"!plugin")
@@ -123,7 +124,7 @@ def _reply(port: Port) -> bytes:
     if data == b"!format":
         raise FormatError("incompatible_data")
     if data == b"!plugin":
-        raise WorkerLost("worker_failed")
+        raise WorkerLostError("worker_failed")
     return data
 
 
@@ -137,7 +138,7 @@ class Worker:
             self._process.start()
         except Exception:
             self._port.close()
-            raise WorkerLost("spawn_failed") from None
+            raise WorkerLostError("spawn_failed") from None
         finally:
             remote.close()
         self.pid = self._process.pid or 0
@@ -170,5 +171,5 @@ class Worker:
             self._process.kill()
             self._process.join(2)
         if self._process.is_alive():
-            raise WorkerLost("worker_exit_failed")
+            raise WorkerLostError("worker_exit_failed")
         self._process.close()

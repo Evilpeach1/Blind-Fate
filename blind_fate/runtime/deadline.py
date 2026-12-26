@@ -5,11 +5,11 @@ from contextlib import contextmanager
 from threading import Condition, Thread
 from time import perf_counter_ns
 
-from .contracts import Deadline, WorkerLost
+from .contracts import DeadlineError, WorkerLostError
 
 
 class Watchdog:
-    """监视线程触发超时后永久退出，后续 guard 结束时仍会抛出 Deadline，须新建实例。"""
+    """监视线程触发超时后永久退出，后续 guard 结束时仍会抛出 DeadlineError，须新建实例。"""
 
     def __init__(self, expire: Callable[[], None]):
         self._expire = expire
@@ -51,9 +51,9 @@ class Watchdog:
                 self._end = None
                 self._signal.notify()
         if self._expired or perf_counter_ns() >= end:
-            raise Deadline("worker_deadline")
+            raise DeadlineError("worker_deadline")
         if disconnected:
-            raise WorkerLost("worker_disconnected")
+            raise WorkerLostError("worker_disconnected")
 
     def close(self) -> None:
         with self._signal:

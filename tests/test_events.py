@@ -19,11 +19,13 @@ from .test_plugins import ROOT, SDK
 EVENTS = """[blind_fate.events.v1]
 report = tests.event_plugin
 wrapped = tests.event_plugin:wrapped
+aliased = tests.event_plugin:aliased
 failure = tests.event_plugin:failure
 blocked = tests.event_plugin:blocked
 wrong = tests.event_plugin:wrong
 asynchronous = tests.event_plugin:asynchronous
 default = tests.event_plugin:default
+missing_result = tests.event_plugin:missing
 deferred = tests.event_plugin:deferred
 crash = tests.event_plugin:crash
 unused = must_not_import
@@ -72,6 +74,8 @@ class Events(TestCase):
             ("wrong", "invalid_plugin"),
             ("asynchronous", "synchronous_required"),
             ("default", "invalid_signature"),
+            ("missing_result", "invalid_signature"),
+            ("aliased", "invalid_signature"),
             ("missing", "missing_plugin"),
         ):
             with self.subTest(name=name), self.assertRaisesRegex(self.error, code):
@@ -120,7 +124,7 @@ for name in ("blind_fate_sdk.v2", "blind_fate_hooks.v1", "blind_fate_bridge.asse
             writer.accept(sample(1))
         report = self.command("run", "wrapped", self.path, "--after", "0")
         self.assertEqual(report.returncode, 0, report.stderr)
-        self.assertEqual(report.stdout.splitlines(), [b"before 1", b"called", b"after 1"])
+        self.assertEqual(report.stdout.splitlines(), [b"before 1", b"after 1"])
 
     def test_failing_and_blocked_plugins_do_not_block_writes_or_siblings(self):
         with Runtime(self.plugin, self.path) as writer:

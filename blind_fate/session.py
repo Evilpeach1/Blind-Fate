@@ -21,31 +21,31 @@ from .contracts import (
     Snapshot,
     Value,
 )
-from .recovery import Diverged, rebuild, restore_position
+from .recovery import DivergedError, rebuild, restore_position
 from .transition import Position, apply, read
-from .values import Invalid, identical, immutable
+from .values import InvalidError, identical, immutable
 
 
-class Busy(RuntimeError):
+class BusyError(RuntimeError):
     """本次调用没有处理输入。调用者保留原输入。"""
 
 
-class Closed(RuntimeError):
+class ClosedError(RuntimeError):
     """会话已停止。"""
 
 
 def _accepts(function: object, n: int) -> None:
     if not callable(function):
-        raise Invalid("not_callable")
+        raise InvalidError("not_callable")
     if any(
         iscoroutinefunction(method) or isgeneratorfunction(method) or isasyncgenfunction(method)
         for method in (function, type(function).__call__)
     ):
-        raise Invalid("synchronous_value_required")
+        raise InvalidError("synchronous_value_required")
     try:
         signature(function).bind(*([None] * n))
     except (TypeError, ValueError):
-        raise Invalid("plugin_signature") from None
+        raise InvalidError("plugin_signature") from None
 
 
 class Session(Generic[S, Value, E]):
@@ -60,7 +60,7 @@ class Session(Generic[S, Value, E]):
         self, config: SessionConfig, decode: Callable[[Sample], Decoded[Value]], rules: Rules[S, Value, E]
     ):
         if type(config) is not SessionConfig:
-            raise Invalid("invalid_configuration")
+            raise InvalidError("invalid_configuration")
         self.validate_plugins(decode, rules)
         state = rules.initial()
         immutable(state)
@@ -97,21 +97,21 @@ class Session(Generic[S, Value, E]):
     ) -> Self:
         """存储方已核验检查点时，从下一条记录开始。普通调用仍用 recover。"""
         if type(expected) is not Snapshot or expected.config != config or expected.stopped:
-            raise Diverged("invalid_checkpoint")
+            raise DivergedError("invalid_checkpoint")
         session = cls(config, decode, rules)
         if base is not None and isinstance(rules, FullReplay):
-            raise Diverged("full_replay_required")
+            raise DivergedError("full_replay_required")
         if base is not None:
             session._position = restore_position(config, session._position.state, base)
         session._position = rebuild(config, rules, session._position, history, expected.offset)
         if not identical(session._snapshot(), expected):
-            raise Diverged("checkpoint_mismatch")
+            raise DivergedError("checkpoint_mismatch")
         return session
 
     @contextmanager
     def _exclusive(self) -> Iterator[None]:
         if not self._lock.acquire(blocking=False):
-            raise Busy("session_busy")
+            raise BusyError("session_busy")
         try:
             yield
         finally:
@@ -120,7 +120,7 @@ class Session(Generic[S, Value, E]):
     def accept(self, item: Sample | Gap) -> Result[S, Value, E]:
         with self._exclusive():
             if self._plugins is None:
-                raise Closed("session_closed")
+                raise ClosedError("session_closed")
             decode, rules = self._plugins
             row = header(item)
             old = self._position

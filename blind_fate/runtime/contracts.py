@@ -4,12 +4,22 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Generic, Protocol, TypeVar, runtime_checkable
 
-from blind_fate import Decoded, Entry, FullReplay, Invalid, Result, Rules, Sample, SessionConfig, Snapshot
+from blind_fate import (
+    Decoded,
+    Entry,
+    FullReplay,
+    InvalidError,
+    Result,
+    Rules,
+    Sample,
+    SessionConfig,
+    Snapshot,
+)
+from blind_fate.limits import MAX_DEADLINE_MS, REQUEST_MS, STARTUP_MS
 
 S = TypeVar("S")
 V = TypeVar("V")
 E = TypeVar("E")
-MAX_RECORD_BYTES = 64 * 1024 * 1024
 FORMAT_VERSION = 2
 APP_ID = 0x42464146  # ASCII "BFAF"
 
@@ -25,11 +35,11 @@ class HostError(RuntimeError):
     """运行层故障。以已提交的位置为准。"""
 
 
-class WorkerLost(HostError):
+class WorkerLostError(HostError):
     """工作进程已失效。此请求未提交。"""
 
 
-class Deadline(WorkerLost):
+class DeadlineError(WorkerLostError):
     """超时的进程已隔离，不能继续向其发送数据。"""
 
 
@@ -37,7 +47,7 @@ class StorageError(HostError):
     """存储不可靠或确认状态不明。重新打开后读回核对。"""
 
 
-class StaleWriter(StorageError):
+class StaleWriterError(StorageError):
     """本地会话落后于持久化位置。本次没有提交。"""
 
 
@@ -52,7 +62,7 @@ def check_commit(result: Result[S, V, E], *, pending: bool = False) -> None:
     if result.status != "failed" or result.entry.fault is not None:
         return
     if pending:
-        raise WorkerLost("rule_failure_uncommitted")
+        raise WorkerLostError("rule_failure_uncommitted")
     raise FormatError("rule_failure_uncommitted")
 
 
@@ -66,12 +76,14 @@ class Plugin(Generic[S, V, E]):
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    startup_ms: int = 15000
-    request_ms: int = 2000
+    startup_ms: int = STARTUP_MS
+    request_ms: int = REQUEST_MS
 
     def __post_init__(self) -> None:
-        if any(type(x) is not int or not 1 <= x <= 600000 for x in (self.startup_ms, self.request_ms)):
-            raise Invalid("invalid_deadline")
+        if any(
+            type(x) is not int or not 1 <= x <= MAX_DEADLINE_MS for x in (self.startup_ms, self.request_ms)
+        ):
+            raise InvalidError("invalid_deadline")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +97,8 @@ class Stats:
     slowest_ns: int
     last_error: str | None
     closed: bool
+    startup_mode: str = "empty"
+    startup_replay_rows: int = 0
 
 
 class Store(Protocol):

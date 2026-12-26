@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from unittest import TestCase
 
-from blind_fate import Change, Decoded, Invalid
+from blind_fate import Change, Decoded, InvalidError
 from blind_fate.values import identical, immutable
 
 from .support import Counter, new, sample
@@ -37,7 +37,7 @@ class Values(TestCase):
         hidden = Hidden(1)
         vars(hidden)["image"] = bytearray(128)
         for value in (hidden, Loose(1), memoryview(b"raw"), b"pixels", ("ok", {}), [], object(), lambda: 0):
-            with self.assertRaises(Invalid):
+            with self.assertRaises(InvalidError):
                 immutable(value)
 
     def test_size_limits(self):
@@ -55,12 +55,12 @@ class Values(TestCase):
             2**128,
             "x" * 1025,
         ):
-            with self.assertRaises(Invalid):
+            with self.assertRaises(InvalidError):
                 immutable(bad)
         immutable((2**128 - 1, True, False, None, Decimal("0.001"), Point(1, 2)))
 
     def test_same_shape_does_not_skip_validation_of_later_values(self):
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             immutable((Point(1, 2), Point(3, bytearray(10))))
 
     def test_type_sensitive_comparison(self):
@@ -106,5 +106,5 @@ class Values(TestCase):
             def initial(self):
                 return []
 
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             new(rules=Bad())

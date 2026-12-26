@@ -1,7 +1,7 @@
 from dataclasses import replace
 from unittest import TestCase
 
-from blind_fate import Change, Decoded, Diverged, Gap, Session
+from blind_fate import Change, Decoded, DivergedError, Gap, InvalidError, Session
 
 from .support import CONFIG, Counter, new, read, sample
 
@@ -25,6 +25,30 @@ def generate():
 
 
 class Recovery(TestCase):
+    def test_pending_result_must_match_input_and_admission(self):
+        from blind_fate.validation import matches_snapshot
+
+        old, tip = self.snapshots[1:3]
+        first, second, duplicate = self.data[:3]
+        self.assertFalse(matches_snapshot(old, sample(3), second, tip))
+        self.assertFalse(matches_snapshot(old, sample(1), replace(second, state=True), tip))
+        changed = replace(duplicate, state=4)
+        self.assertFalse(matches_snapshot(tip, sample(1), changed, replace(self.snapshots[3], state=4)))
+        forged = replace(duplicate, notes=("clock_reversed",))
+        self.assertFalse(matches_snapshot(tip, sample(1), forged, self.snapshots[3]))
+        forged = replace(
+            duplicate, notes=("rule_rejected",), entry=replace(duplicate.entry, decoded=first.entry.decoded)
+        )
+        self.assertFalse(matches_snapshot(tip, sample(1), forged, self.snapshots[3]))
+
+    def test_maximum_offset_cannot_produce_an_unrecoverable_result(self):
+        tip = replace(self.snapshots[1], offset=2**63 - 1)
+        s = Session.resume(CONFIG, read, Counter(), (), base=tip, expected=tip)
+        for item in (Gap(), sample(4)):
+            with self.subTest(item=item), self.assertRaisesRegex(InvalidError, "^offset_exhausted$"):
+                s.accept(item)
+            self.assertEqual(s.snapshot(), tip)
+
     def setUp(self):
         s = new()
         self.snapshots = [s.snapshot()]
@@ -52,7 +76,7 @@ class Recovery(TestCase):
                 self.assertEqual(restarted.accept(sample(14)).events, (7, False))
 
     def test_truncated_history_is_identified_before_checkpoint_comparison(self):
-        with self.assertRaisesRegex(Diverged, "incomplete_history"):
+        with self.assertRaisesRegex(DivergedError, "incomplete_history"):
             self.restart(self.data[:-1], len(self.data))
 
     def test_recovery_has_no_input_calls(self):
@@ -74,13 +98,13 @@ class Recovery(TestCase):
             replace(CONFIG, revision="counter.v2"),
             replace(CONFIG, source=replace(CONFIG.source, generation=9)),
         ):
-            with self.assertRaises(Diverged):
+            with self.assertRaises(DivergedError):
                 Session.recover(config, read, Counter(), self.data, expected=self.snapshots[-1])
         for rows in (self.data[::-1], self.data[:1] + self.data, self.data[1:], self.data[:-1]):
-            with self.assertRaises(Diverged):
+            with self.assertRaises(DivergedError):
                 self.restart(rows, len(self.data))
         for expected in (0, -1, True, 1):
-            with self.assertRaises(Diverged):
+            with self.assertRaises(DivergedError):
                 self.restart(self.data, expected)
 
     def test_each_bad_record_blocks_recovery(self):
@@ -98,16 +122,16 @@ class Recovery(TestCase):
             replace(first, entry=replace(e, header=replace(e.header, sequence=True))),
             replace(first, entry=replace(e, offset=True)),
         ):
-            with self.subTest(record=bad), self.assertRaisesRegex(Diverged, "mismatch_at_1"):
+            with self.subTest(record=bad), self.assertRaisesRegex(DivergedError, "mismatch_at_1"):
                 self.restart([bad])
         dup = self.data[2]
-        with self.assertRaisesRegex(Diverged, "mismatch_at_3"):
+        with self.assertRaisesRegex(DivergedError, "mismatch_at_3"):
             self.restart(self.data[:2] + [replace(dup, entry=replace(dup.entry, decoded=Decoded(2)))])
 
     def test_old_sequence_requires_a_preceding_sequence(self):
         row = self.data[2]
         forged = replace(row, entry=replace(row.entry, header=replace(row.entry.header, sequence=10)))
-        with self.assertRaisesRegex(Diverged, "mismatch_at_3"):
+        with self.assertRaisesRegex(DivergedError, "mismatch_at_3"):
             self.restart([*self.data[:2], forged])
 
     def test_replay_preserves_clock_rejection_and_preview(self):
@@ -138,7 +162,7 @@ class Recovery(TestCase):
             def advance(self, state, previous, current):
                 return Change(state + 1)
 
-        with self.assertRaisesRegex(Diverged, "mismatch_at_1"):
+        with self.assertRaisesRegex(DivergedError, "mismatch_at_1"):
             self.restart(self.data, rules=Changed())
 
     def test_read_errors_surface_without_partial_return(self):

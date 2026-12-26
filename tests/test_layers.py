@@ -1,4 +1,4 @@
-"""The optional view, binary adapter, and presentation must remain removable."""
+"""Keep application dependencies out of the kernel and runtime."""
 
 import ast
 from unittest import TestCase

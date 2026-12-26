@@ -2,6 +2,8 @@
 
 import argparse
 import ast
+import builtins
+import re
 from pathlib import Path
 
 if __package__:
@@ -13,11 +15,12 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 DEST = ROOT / "docs" / "CODEGRAPH.md"
 EDGES = {
-    "values": set(),
-    "contracts": {"values"},
+    "limits": set(),
+    "values": {"limits"},
+    "contracts": {"values", "limits"},
     "admission": {"values", "contracts"},
     "validation": {"values", "contracts", "admission"},
-    "transition": {"values", "contracts", "admission", "validation"},
+    "transition": {"values", "contracts", "admission", "validation", "limits"},
     "recovery": {"values", "contracts", "admission", "validation", "transition"},
     "session": {"values", "contracts", "admission", "transition", "recovery"},
     "__init__": {"contracts", "session", "values", "recovery"},
@@ -36,6 +39,190 @@ FORBID = {
     "setattr",
     "delattr",
 }
+
+ROOT_FILES = {
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "requirements-dev.txt",
+    "pyproject.toml",
+}
+DOCS = {"docs/design.md", "docs/plugins.md", "docs/CODEGRAPH.md"}
+DIRECTORIES = {
+    ".github",
+    ".github/workflows",
+    "blind_fate",
+    "blind_fate/runtime",
+    "docs",
+    "examples",
+    "examples/report",
+    "examples/report/tests",
+    "sdk",
+    "sdk/bridge",
+    "sdk/hooks",
+    "tests",
+    "tools",
+    "tools/api",
+    *("sdk/" + folder for folder in sdkgraph.PACKAGES.values()),
+}
+TOOLS = {
+    "tools/__init__.py",
+    "tools/codegraph.py",
+    "tools/hostgraph.py",
+    "tools/sdkgraph.py",
+    "tools/interface.py",
+    "tools/negative.py",
+    "tools/verify.py",
+    "tools/compat_check.py",
+    "tools/bench.py",
+}
+RETIRED_NAMES = (
+    "".join(("o", "r", "i", "g", "i", "n")),
+    "".join(("s", "t", "r", "e", "a", "m")),
+    "".join(("r", "e", "c", "e", "i", "p", "t")),
+    "".join(("e", "p", "o", "c", "h")),
+    "foreign_" + "ori" + "gin",
+    "no_" + "votes",
+)
+RETIRED_TOKENS = ("p" + "f" + ".", "cus" + "tom" + ".")
+BUILTIN_EXCEPTION_NAMES = {
+    name
+    for name in dir(builtins)
+    if isinstance(getattr(builtins, name), type) and issubclass(getattr(builtins, name), BaseException)
+}
+RETIRED_WORD_PATTERN = r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, RETIRED_NAMES)) + r")(?![a-z0-9])"
+RETIRED_TOKEN_PATTERN = "|".join(map(re.escape, RETIRED_TOKENS))
+RETIRED = re.compile(
+    RETIRED_WORD_PATTERN + "|" + RETIRED_TOKEN_PATTERN,
+    re.IGNORECASE,
+)
+OVERCLAIMS = re.compile(
+    r"(?i)\b(?:distribut[e]d|cluste[r]s?)\b|高吞吐[流]处理|替代\s*(?:kafka|flink)|百万级[吞]吐"
+)
+
+
+def allowed_path(name):
+    if name in ROOT_FILES | DOCS | TOOLS | {"LICENSE", ".gitignore"}:
+        return True
+    if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml|tools/api/[^/]+\.api|tests/[^/]+\.py", name):
+        return True
+    if re.fullmatch(r"examples/report/(pyproject\.toml|blind_fate_report\.py|tests/[^/]+\.py)", name):
+        return True
+    if re.fullmatch(r"sdk/(?:hooks/|bridge/)?pyproject\.toml", name):
+        return True
+    if re.fullmatch(r"blind_fate/(?:runtime/)?(?:[^/]+\.py|py\.typed)", name):
+        return True
+    return any(
+        re.fullmatch(f"sdk/{folder}/" + r"(?:[^/]+\.py|py\.typed)", name)
+        for folder in sdkgraph.PACKAGES.values()
+    )
+
+
+def check_file(path, text):
+    name = path.as_posix()
+    if not allowed_path(name):
+        raise ValueError(f"unexpected project file: {name}")
+    if RETIRED.search(name) or RETIRED.search(text):
+        raise ValueError(f"{name}: retired name")
+    if path.suffix == ".md" and OVERCLAIMS.search(text):
+        raise ValueError(f"{name}: unsupported scope")
+
+
+def error_codes(root):
+    constructors = {
+        "BusyError",
+        "ClosedError",
+        "DeadlineError",
+        "DivergedError",
+        "FormatError",
+        "HostError",
+        "InvalidError",
+        "ModuleError",
+        "StaleWriterError",
+        "StorageError",
+        "WorkerLostError",
+    }
+    folders = (root / "blind_fate", root / "sdk/bridge/blind_fate_bridge")
+    paths = [path for folder in folders for path in folder.rglob("*.py")]
+    codes = set()
+    for path in paths:
+        tree = ast.parse(path.read_text("utf8"))
+        for node in ast.walk(tree):
+            name = (
+                node.func.id
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                else ""
+            )
+            if (
+                isinstance(node, ast.Call)
+                and name in constructors
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                codes.add(node.args[0].value)
+    return codes
+
+
+def check_error_docs(root, document=None):
+    path = document or root / "docs/design.md"
+    text = path.read_text("utf8")
+    missing = sorted(code for code in error_codes(root) if code not in text)
+    if missing:
+        raise ValueError(f"undocumented error codes: {missing}")
+
+
+def exception_names(root):
+    classes = {}
+    for folder in (root / "blind_fate", root / "sdk"):
+        for path in folder.rglob("*.py"):
+            tree = ast.parse(path.read_text("utf8"))
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef):
+                    bases = {
+                        base.id if isinstance(base, ast.Name) else base.attr
+                        for base in node.bases
+                        if isinstance(base, ast.Name | ast.Attribute)
+                    }
+                    classes.setdefault(node.name, set()).update(bases)
+    known = set(BUILTIN_EXCEPTION_NAMES)
+    while True:
+        added = {name for name, bases in classes.items() if bases & known} - known
+        if not added:
+            return known & classes.keys()
+        known.update(added)
+
+
+def check_exception_names(root):
+    invalid = sorted(name for name in exception_names(root) if not name.endswith("Error"))
+    if invalid:
+        raise ValueError(f"nonstandard exception names: {invalid}")
+
+
+def check_repository(root):
+    files = set()
+    for directory, folders, names in root.walk():
+        if directory == root and ".git" in folders:
+            folders.remove(".git")
+        if directory != root and directory.relative_to(root).as_posix() not in DIRECTORIES:
+            raise ValueError(f"unexpected directory: {directory.relative_to(root)}")
+        for name in names:
+            path = directory / name
+            relative = path.relative_to(root)
+            if relative.as_posix() == ".git":
+                continue
+            if path.is_symlink() or not allowed_path(relative.as_posix()):
+                raise ValueError(f"unexpected project file: {relative}")
+            check_file(relative, path.read_text("utf8"))
+            files.add(relative.as_posix())
+    missing = (ROOT_FILES | DOCS | TOOLS) - files
+    if missing or not any(name.startswith(".github/workflows/") for name in files):
+        raise ValueError(f"missing project files or workflow: {sorted(missing)}")
+    check_exception_names(root)
+    check_error_docs(root)
 
 
 def dependencies(module, tree):
@@ -56,19 +243,16 @@ def dependencies(module, tree):
 
 
 def inspect_source(module, text):
-    if module not in EDGES or any(x in text for x in ("# noqa", "# type: ignore", "# pragma: no cover")):
+    if module not in EDGES or hostgraph.SUPPRESSION.search(text):
         raise ValueError("unregistered_module_or_suppression")
     tree = ast.parse(text)
+    hostgraph.check_module(module, tree)
     check_structure(module, tree)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Global | ast.Nonlocal | ast.AsyncFunctionDef):
-            raise ValueError("hidden_state_or_async")
         if isinstance(node, ast.Name) and node.id in FORBID:
             raise ValueError("side_effect")
         if isinstance(node, ast.Attribute) and node.attr in FORBID:
             raise ValueError("indirect_side_effect")
-        if isinstance(node, ast.FunctionDef) and node.end_lineno - node.lineno + 1 > 55:
-            raise ValueError(f"oversized {module}.{node.name}")
     return tree, dependencies(module, tree)
 
 
@@ -122,6 +306,7 @@ def symbols(tree):
 
 
 def build(query=""):
+    hostgraph.check_graph(EDGES)
     root = ROOT / "blind_fate"
     files = {name: root / f"{name}.py" for name in EDGES}
     expected = {f"{name}.py" for name in EDGES} | {f"runtime/{name}.py" for name in hostgraph.HOST}
@@ -185,6 +370,8 @@ def main():
     if args.query:
         print("\n".join(rows))
     elif args.check:
+        check_repository(ROOT)
+        sdkgraph.check_packages(ROOT)
         if not DEST.exists() or DEST.read_text("utf8") != text:
             raise SystemExit("CODEGRAPH.md stale")
         print(

@@ -6,7 +6,10 @@ from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from .contracts import APP_ID, FORMAT_VERSION, FormatError, StaleWriter, StorageError
+from blind_fate.limits import CHECKPOINT_INTERVAL, MAX_REVISION
+from blind_fate.values import valid_text
+
+from .contracts import APP_ID, FORMAT_VERSION, FormatError, StaleWriterError, StorageError
 
 
 @contextmanager
@@ -116,7 +119,7 @@ class Journal:
                     (len(results), checkpoint, self._identity, previous),
                 )
                 if update.rowcount != 1:
-                    raise StaleWriter("commit_conflict")
+                    raise StaleWriterError("commit_conflict")
                 inserted = self._db.executemany(
                     "INSERT INTO log VALUES(?,?)", enumerate(results, previous + 1)
                 )
@@ -167,7 +170,7 @@ class CheckpointJournal(Journal):
             raise StorageError("checkpoint_read") from None
 
     def _after_append(self, offset: int, checkpoint: bytes) -> None:
-        if offset - self._checkpoint_offset < 256:
+        if offset - self._checkpoint_offset < CHECKPOINT_INTERVAL:
             return
         digest = self._fold(self._checkpoint_offset, offset, self._digest)
         self._db.execute(
@@ -193,7 +196,7 @@ class VerifiedJournal(Journal):
         self._scanning = True
 
     def bind(self, revision: str) -> None:
-        if type(revision) is not str or len(revision) > 256:
+        if not valid_text(revision, MAX_REVISION):
             raise FormatError("invalid_replay_revision")
         self._tag = revision.encode("utf8")
 
@@ -248,7 +251,7 @@ class VerifiedJournal(Journal):
             with _transaction(self._db):
                 tip = self._db.execute("SELECT n,snap FROM tip WHERE id=1").fetchone()
                 if tip != (count, head):
-                    raise StaleWriter("changed_during_replay")
+                    raise StaleWriterError("changed_during_replay")
                 self._write(count, head)
         except sqlite3.Error:
             raise StorageError("verified_commit") from None
@@ -278,5 +281,5 @@ class VerifiedJournal(Journal):
             raise
 
     def _after_append(self, offset: int, checkpoint: bytes) -> None:
-        if self._tag and offset - self._anchor >= 256:
+        if self._tag and offset - self._anchor >= CHECKPOINT_INTERVAL:
             self._write(offset, checkpoint)

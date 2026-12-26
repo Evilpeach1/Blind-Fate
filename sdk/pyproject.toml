@@ -7,6 +7,20 @@ name = "blind-fate-sdk"
 version = "2.0.0"
 requires-python = ">=3.12,<3.14"
 dependencies = []
+license = "MIT"
+readme = {text = "Public v2 data contracts for independent synchronous decoders and rules. This package has no third-party dependencies.", content-type = "text/markdown"}
+authors = [{name = "Evilpeach1"}]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/Evilpeach1/Blind-Fate"
+Issues = "https://github.com/Evilpeach1/Blind-Fate/issues"
+Documentation = "https://github.com/Evilpeach1/Blind-Fate/tree/main/docs"
 
 [tool.setuptools]
 packages = ["blind_fate_sdk"]

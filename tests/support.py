@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from blind_fate import Change, Decoded, Invalid, Sample, Session, SessionConfig, Source
+from blind_fate import Change, Decoded, InvalidError, Sample, Session, SessionConfig, Source
 
 SOURCE = Source("bench", "counter", 1, "local", "synthetic")
 CONFIG = SessionConfig(SOURCE, "counter.v1")
@@ -14,7 +14,7 @@ def sample(n, content=b"7"):
 
 def read(item):
     if item.content == b"stop":
-        raise Invalid("SECRET_RAW_ERROR")
+        raise InvalidError("SECRET_RAW_ERROR")
     if item.content == b"io":
         raise RuntimeError(item.content)
     if item.content == b"?":
@@ -28,7 +28,7 @@ class Counter:
 
     def advance(self, state, previous, current):
         if current.value == 42:
-            raise Invalid("skip")
+            raise InvalidError("skip")
         if current.value == 43:
             raise RuntimeError("boom")
         return Change(state + 1, (current.value, previous is not None))

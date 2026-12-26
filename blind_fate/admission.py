@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from .contracts import Gap, Header, Point, Sample, SessionConfig, Source
-from .values import Invalid, natural
+from .values import InvalidError, natural
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +25,7 @@ def header(item: Sample | Gap) -> Header | Gap:
     if type(item) is Gap:
         return item
     if type(item) is not Sample or type(item.source) is not Source:
-        raise Invalid("invalid_input")
+        raise InvalidError("invalid_input")
     seq = item.sequence if natural(item.sequence) else None
     ms = item.sampled_ms if natural(item.sampled_ms) else None
     return Header(item.source, seq, ms)
@@ -33,6 +33,8 @@ def header(item: Sample | Gap) -> Header | Gap:
 
 def admit(config: SessionConfig, last: Cursor, row: Header | Gap) -> Admission:
     next_offset = last.offset + 1
+    if not natural(next_offset):
+        raise InvalidError("offset_exhausted")
     unchanged = Cursor(next_offset, last.sequence, last.ms)
     if isinstance(row, Gap):
         return Admission(unchanged, denial=row.reason)

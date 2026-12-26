@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from threading import Lock
 from time import perf_counter_ns
 
-from blind_fate import Closed, Invalid, Sample, SessionConfig, Source
+from blind_fate import ClosedError, InvalidError, Sample, SessionConfig, Source
+from blind_fate.limits import MAX_BYTES, MAX_STAMP
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -20,7 +21,7 @@ class Token:
 class Latest:
     def __init__(self, config: SessionConfig, *, clock_ns: Callable[[], int] = perf_counter_ns):
         if type(config) is not SessionConfig or config.source.kind == "preview" or not callable(clock_ns):
-            raise Invalid("invalid_config")
+            raise InvalidError("invalid_config")
         self._config = config
         self._clock = clock_ns
         self._lock = Lock()
@@ -37,11 +38,11 @@ class Latest:
         except Exception:
             self._closed = True
             self._clear()
-            raise Invalid("monotonic_clock_failed") from None
+            raise InvalidError("monotonic_clock_failed") from None
         if type(now) is not int or now < 0 or now < self._now:
             self._closed = True
             self._clear()
-            raise Invalid("monotonic_clock_failed")
+            raise InvalidError("monotonic_clock_failed")
         self._now = now
         return now
 
@@ -53,16 +54,16 @@ class Latest:
         """先占用新序号。新帧校验失败时保留上一帧及其令牌，校验通过后即使已过期也撤销旧令牌。"""
         with self._lock:
             if self._closed:
-                raise Closed("latest_closed")
+                raise ClosedError("latest_closed")
             if (
                 type(sample) is not Sample
                 or type(sample.source) is not Source
                 or sample.source != self._config.source
             ):
-                raise Invalid("foreign_snapshot")
+                raise InvalidError("foreign_snapshot")
             n = sample.sequence
-            if type(n) is not int or not 0 <= n < 2**63:
-                raise Invalid("invalid_sequence")
+            if type(n) is not int or not 0 <= n <= MAX_STAMP:
+                raise InvalidError("invalid_sequence")
             if n <= self._sequence:
                 return "old"
             self._sequence = n
@@ -77,14 +78,14 @@ class Latest:
 
     def _validate(self, sample: Sample, until_ns: int) -> None:
         ms = sample.sampled_ms
-        if type(ms) is not int or not max(0, self._sampled) <= ms < 2**63:
-            raise Invalid("invalid_time")
+        if type(ms) is not int or not max(0, self._sampled) <= ms <= MAX_STAMP:
+            raise InvalidError("invalid_time")
         if (
             type(until_ns) is not int
             or type(sample.content) is not bytes
-            or not 0 < len(sample.content) <= 64 * 1024 * 1024
+            or not 0 < len(sample.content) <= MAX_BYTES
         ):
-            raise Invalid("invalid_snapshot")
+            raise InvalidError("invalid_snapshot")
         self._sampled = ms
 
     def take(self) -> tuple[Token, Sample] | None:

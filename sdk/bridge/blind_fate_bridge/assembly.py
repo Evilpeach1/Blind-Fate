@@ -7,12 +7,22 @@ from typing import Any
 
 from blind_fate_sdk import v2 as api
 
-from blind_fate import Invalid, SessionConfig, Source
+from blind_fate import InvalidError, SessionConfig, Source
 from blind_fate.runtime import Plugin
 from blind_fate.validation import validate_record
 
 from .adapter import Apply, Read
-from .catalog import ModuleError, Provider, build, identifier, normalize, providers, select, synchronous
+from .catalog import (
+    ModuleError,
+    Provider,
+    build,
+    identifier,
+    normalize,
+    providers,
+    select,
+    synchronous,
+    top_level,
+)
 from .contracts import resolve
 
 
@@ -25,10 +35,12 @@ def _records(
     for cls in decoder + rules:
         try:
             validate_record(cls)
-        except Invalid as exc:
+        except InvalidError as exc:
             raise ModuleError("invalid_record") from exc
         if unique.setdefault(cls.__name__, cls) is not cls:
             raise ModuleError("record_name_conflict")
+    for cls in unique.values():
+        top_level(cls, "invalid_record")
     return tuple(unique.values())
 
 
@@ -41,6 +53,7 @@ def _compose(source: Source, front: Provider, back: Provider) -> Plugin[Any, Any
     if type(decoder) is not api.Decoder:
         raise ModuleError("expected_decoder")
     synchronous(decoder.decode, 1)
+    top_level(decoder.decode, "activation_failed")
     ruleset = build(back)
     if type(ruleset) is not api.Ruleset:
         raise ModuleError("expected_ruleset")
@@ -48,6 +61,7 @@ def _compose(source: Source, front: Provider, back: Provider) -> Plugin[Any, Any
         raise ModuleError("schema_mismatch")
     synchronous(getattr(ruleset.rules, "initial", None), 0)
     synchronous(getattr(ruleset.rules, "advance", None), 3)
+    top_level(type(ruleset.rules), "activation_failed")
     classes = _records(decoder.records, ruleset.records)
     identity = ("v1", decoder.schema, _key(front, decoder.revision), _key(back, ruleset.revision))
     encoded = dumps(identity, separators=(",", ":")).encode("ascii")

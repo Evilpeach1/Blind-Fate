@@ -3,9 +3,23 @@
 from collections.abc import Callable
 from inspect import signature
 
-from .admission import Cursor, admit
-from .contracts import Decoded, E, Entry, Gap, Header, Result, S, SessionConfig, Source, Value
-from .values import Invalid, check_notes, immutable, natural, record_fields
+from .admission import Cursor, admit, header
+from .contracts import (
+    Decoded,
+    E,
+    Entry,
+    Gap,
+    Header,
+    Observation,
+    Result,
+    S,
+    Sample,
+    SessionConfig,
+    Snapshot,
+    Source,
+    Value,
+)
+from .values import InvalidError, check_notes, identical, immutable, natural, record_fields, validate_change
 
 FAULTS = frozenset({"invalid_payload", "invalid_decoding", "decoder_failed", "decoder_rejected"})
 
@@ -16,13 +30,13 @@ def validate_record(cls: type[object]) -> tuple[str, ...]:
     try:
         signature(cls).bind(**dict.fromkeys(names))
     except (TypeError, ValueError) as exc:
-        raise Invalid("invalid_constructor") from exc
+        raise InvalidError("invalid_constructor") from exc
     return names
 
 
 def validate_decoded(decoded: Decoded[Value], *, project: Callable[[object], object] | None = None) -> None:
     if type(decoded) is not Decoded:
-        raise Invalid("invalid_decoding")
+        raise InvalidError("invalid_decoding")
     check_notes(decoded.notes)
     immutable(decoded.value, project=project)
 
@@ -35,7 +49,7 @@ def _header(config: SessionConfig, entry: Entry[Value], offset: int) -> None:
         or not natural(entry.offset)
         or entry.offset != offset
     ):
-        raise Invalid("unexpected_entry")
+        raise InvalidError("unexpected_entry")
     row = entry.header
     if type(row) is Gap:
         return
@@ -44,7 +58,7 @@ def _header(config: SessionConfig, entry: Entry[Value], offset: int) -> None:
         or type(row.source) is not Source
         or any(v is not None and not natural(v) for v in (row.sequence, row.sampled_ms))
     ):
-        raise Invalid("invalid_header")
+        raise InvalidError("invalid_header")
 
 
 def fault_status(fault: str) -> str:
@@ -106,8 +120,33 @@ def validate_result(
         validate_decoded(entry.decoded, project=project)
     check_notes(result.notes)
     if type(result.status) is not str or not _outcome(entry, result.status, result.notes):
-        raise Invalid("invalid_status")
+        raise InvalidError("invalid_status")
     if type(result.events) is not tuple or (result.events and result.status != "accepted"):
-        raise Invalid("invalid_events")
-    immutable(result.state, project=project)
-    immutable(result.events, project=project)
+        raise InvalidError("invalid_events")
+    if result.status == "accepted":
+        validate_change(result.state, result.events, project=project)
+    else:
+        immutable(result.state, project=project)
+
+
+def matches_snapshot(
+    old: Snapshot[S, Value], item: Sample | Gap, row: Result[S, Value, E], snap: Snapshot[S, Value]
+) -> bool:
+    """Check the worker's two outputs against the pending input without evaluating any rule."""
+    expected = header(item)
+    if not identical(row.entry.header, expected) or type(row.state) is not type(old.state):
+        return False
+    gate = admit(old.config, Cursor(old.offset, old.highest_sequence, old.highest_ms), expected)
+    if bool(gate.denial) != (row.entry.decoded is None and row.entry.fault is None):
+        return False
+    if gate.denial and row.notes != (gate.denial,):
+        return False
+    previous = None
+    if row.status == "accepted" and row.entry.decoded is not None and gate.point is not None:
+        previous = Observation(old.config, gate.point, row.entry.decoded.value)
+    elif row.status == "accepted" or not identical(old.state, row.state):
+        return False
+    cursor = gate.cursor
+    return identical(
+        snap, Snapshot(old.config, cursor.offset, cursor.sequence, cursor.ms, row.state, False, previous)
+    )

@@ -1,7 +1,7 @@
 """Run independent checks. Keep caches temporary and print details only on failure."""
 
+import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,27 +12,58 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def commands():
     py = [sys.executable, "-B", "-X", "utf8"]
-    ruff = shutil.which("ruff") or "ruff"
-    core = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "blind_fate").glob("*.py"))
-    report = py + ["-m", "coverage", "report", "--precision=2"]
+    ruff = py + ["-m", "ruff"]
     return {
         "Dependencies": py + ["tools/codegraph.py", "--check"],
-        "Public API": py + ["-S", "-m", "tools.interface"],
-        "Lint": [ruff, "check", "."],
-        "Format": [ruff, "format", "--check", "."],
-        "Pyflakes": py + ["-m", "pyflakes", "blind_fate", "sdk", "tools", "tests"],
+        "Public API": py + ["-m", "tools.interface"],
+        "Lint": [*ruff, "check", "."],
+        "Format": [*ruff, "format", "--check", "."],
+        "Pyflakes": py + ["-m", "pyflakes", "blind_fate", "sdk", "tools", "tests", "examples"],
         "Types": py + ["-m", "mypy"],
         "Tests": py + ["-m", "coverage", "run", "-m", "unittest", "discover", "-s", "tests", "-t", "."],
-        "Coverage with runtime": report,
-        "Core coverage": [*report, "--fail-under=99", *core],
+        "Worker coverage": py + ["-m", "coverage", "combine"],
+        "Coverage": py + ["-m", "coverage", "json", "-o", "-"],
         "Process recovery": py + ["-S", "-m", "tests.sensor"],
-        "Mutation tests": py + ["-S", "-m", "tools.negative"],
+        "Mutation tests": py + ["-m", "tools.negative"],
+        "Benchmark smoke": py + ["-S", "-m", "tools.bench", "--smoke"],
+        "Wheel compatibility": py + ["-m", "tools.compat_check"],
     }
+
+
+def coverage(files, folder, minimum):
+    summaries = [
+        files[str(path.relative_to(ROOT)).replace("\\", "/")]["summary"] for path in folder.glob("*.py")
+    ]
+    passed = True
+    for label, covered, total in (
+        ("lines", "covered_lines", "num_statements"),
+        ("branches", "covered_branches", "num_branches"),
+    ):
+        hits = sum(row[covered] for row in summaries)
+        count = sum(row[total] for row in summaries)
+        ok = count > 0 and 100 * hits >= minimum * count
+        passed &= ok
+        print(
+            folder.name,
+            label,
+            "OK" if ok else "FAILED",
+            f"{hits}/{count} = {hits / max(count, 1):.2%} (min {minimum}%)",
+        )
+    return passed
+
+
+def check_coverage(output):
+    files = {Path(name).as_posix(): data for name, data in json.loads(output)["files"].items()}
+    package = ROOT / "blind_fate"
+    core = coverage(files, package, 99)
+    runtime = coverage(files, package / "runtime", 80)
+    return core and runtime
 
 
 def check(label, cmd, env):
     try:
-        run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, timeout=240, check=False)
+        timeout = 600 if label in ("Wheel compatibility", "Tests", "Mutation tests") else 240
+        run = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(label, error, flush=True)
         return False
@@ -42,7 +73,11 @@ def check(label, cmd, env):
     ):
         print(label, "FAILED", run.returncode, text, flush=True)
         return False
-    detail = next((s for s in text.splitlines() if s.startswith(("Ran ", "TOTAL ", "detected "))), "")
+    if label == "Coverage":
+        return check_coverage(run.stdout)
+    if label in ("Wheel compatibility", "Public API"):
+        print(text.strip(), flush=True)
+    detail = next((s for s in text.splitlines() if s.startswith(("Ran ", "detected "))), "")
     print(label, "OK", detail, flush=True)
     return True
 
@@ -52,8 +87,10 @@ def main():
         env = dict(
             os.environ,
             PYTHONDONTWRITEBYTECODE="1",
+            PYTHONUTF8="1",
             MYPY_CACHE_DIR=folder + "/mypy",
             COVERAGE_FILE=folder + "/coverage",
+            COVERAGE_RCFILE=str(ROOT / "pyproject.toml"),
             RUFF_CACHE_DIR=folder + "/ruff",
             HYPOTHESIS_STORAGE_DIRECTORY=folder + "/hypothesis",
             TMP=folder,

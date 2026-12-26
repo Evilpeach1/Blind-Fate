@@ -19,16 +19,17 @@ class Failure:
 
 
 class Wrapped:
-    @hookimpl(specname="after_commit", wrapper=True)
-    def trace(self, result):
+    @hookimpl(wrapper=True)
+    def after_commit(self, result):
         print("before", result.entry.offset)
-        values = yield
+        yield
         print("after", result.entry.offset)
-        return values
 
-    @hookimpl
-    def after_commit(self):
-        print("called")
+
+class Aliased:
+    @hookimpl(specname="after_commit")
+    def notify(self, result):
+        raise AssertionError("aliased hook must not execute")
 
 
 class Blocked:
@@ -56,6 +57,12 @@ class Default:
         raise AssertionError("must not execute")
 
 
+class Missing:
+    @hookimpl
+    def after_commit(self):
+        raise AssertionError("must not execute")
+
+
 class Deferred:
     @hookimpl
     def after_commit(self, result):
@@ -70,9 +77,11 @@ class Crash:
 
 failure = Failure()
 wrapped = Wrapped()
+aliased = Aliased()
 blocked = Blocked()
 wrong = Wrong()
 asynchronous = Async()
 default = Default()
+missing = Missing()
 deferred = Deferred()
 crash = Crash()

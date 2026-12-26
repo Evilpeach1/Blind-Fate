@@ -1,2 +1,2 @@
-blind_fate_bridge.events.load(name: str, *, distribution: str | None = None) -> pluggy._manager.PluginManager
+blind_fate_bridge.events.load(name: str, *, distribution: str | None = None) -> pluggy.PluginManager
 blind_fate_bridge.events.run(name: str, path: pathlib.Path, *, distribution: str | None = None, after: int | None = None, follow: bool = False) -> int

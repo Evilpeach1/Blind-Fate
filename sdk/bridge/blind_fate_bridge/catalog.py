@@ -3,7 +3,7 @@
 import sys
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution, EntryPoint, distributions
-from inspect import isasyncgenfunction, iscoroutinefunction, isgeneratorfunction, signature
+from inspect import isasyncgenfunction, iscoroutinefunction, isfunction, isgeneratorfunction, signature
 from logging import getLogger
 from operator import attrgetter
 from os.path import abspath, normcase
@@ -40,6 +40,20 @@ def synchronous(fn: object, arity: int) -> None:
         raise ModuleError("invalid_signature") from None
 
 
+def top_level(item: object, error: str) -> None:
+    """The worker must resolve the same object by its module and declared name."""
+    module = getattr(item, "__module__", "")
+    name = getattr(item, "__name__", "")
+    if (
+        not (isfunction(item) or isinstance(item, type))
+        or module in ("__main__", "__mp_main__")
+        or module not in sys.modules
+        or name != getattr(item, "__qualname__", None)
+        or vars(sys.modules[module]).get(name) is not item
+    ):
+        raise ModuleError(error)
+
+
 @dataclass(frozen=True, slots=True)
 class Provider:
     capability: str
@@ -47,13 +61,14 @@ class Provider:
     api: int
     distribution: str
     version: str
-    _entry: EntryPoint = field(repr=False, compare=False)
+    entry: EntryPoint = field(repr=False, compare=False)
 
 
 def build(provider: Provider) -> object:
     try:
-        factory = provider._entry.load()
+        factory = provider.entry.load()
         synchronous(factory, 0)
+        top_level(factory, "activation_failed")
         return factory()
     except ModuleError:
         raise

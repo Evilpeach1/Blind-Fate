@@ -7,7 +7,7 @@ import pluggy
 from blind_fate_hooks.v1 import GROUP, PROJECT, Contract, Specification
 
 from . import registration
-from .catalog import ModuleError, identifier, synchronous
+from .catalog import ModuleError, identifier, synchronous, top_level
 
 
 def _resolve(schema: str, manager: pluggy.PluginManager) -> Contract:
@@ -16,7 +16,7 @@ def _resolve(schema: str, manager: pluggy.PluginManager) -> Contract:
     if len(implementations) != 1:
         raise ModuleError("missing_contract_hook")
     hook = implementations[0]
-    if hook.wrapper or hook.hookwrapper or hook.argnames != ("schema",):
+    if hook.wrapper or hook.hookwrapper or hook.tryfirst or hook.trylast or hook.argnames != ("schema",):
         raise ModuleError("unsupported_contract_hook")
     synchronous(hook.function, 1)
     result: list[Any] = calls(schema=schema)
@@ -26,13 +26,14 @@ def _resolve(schema: str, manager: pluggy.PluginManager) -> Contract:
     if identifier(contract.schema) != schema:
         raise ModuleError("wrong_contract")
     synchronous(contract.accepts, 1)
-    if not isfunction(contract.accepts) or "<" in contract.accepts.__qualname__:
+    if not isfunction(contract.accepts):
         raise ModuleError("top_level_validator_required")
+    top_level(contract.accepts, "top_level_validator_required")
     return contract
 
 
 def resolve(schema: str) -> Contract:
-    entry = registration.select(GROUP, schema, "contract")
+    entry = registration.select(GROUP, schema, "module")
     try:
         manager = registration.load(entry, PROJECT, Specification)
         return _resolve(schema, manager)

@@ -8,6 +8,20 @@ version = "0.4.1"
 requires-python = ">=3.12,<3.14"
 description = "Blind Fate session kernel and isolated runtime"
 dependencies = []
+license = "MIT"
+readme = "README.md"
+authors = [{name = "Evilpeach1"}]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/Evilpeach1/Blind-Fate"
+Issues = "https://github.com/Evilpeach1/Blind-Fate/issues"
+Documentation = "https://github.com/Evilpeach1/Blind-Fate/tree/main/docs"
 
 [tool.setuptools]
 packages = ["blind_fate", "blind_fate.runtime"]
@@ -20,7 +34,7 @@ blind_fate = ["py.typed"]
 target-version = "py312"
 line-length = 108
 [tool.ruff.lint]
-select = ["E4","E7","E9","F","I","B","C90","UP","SIM","RUF100"]
+select = ["E4","E7","E9","F","I","B","C90","N","UP","SIM","RUF100"]
 [tool.ruff.lint.mccabe]
 max-complexity = 9
 
@@ -34,5 +48,7 @@ files = ["blind_fate","sdk","tests/sensor.py"]
 [tool.coverage.run]
 branch = true
 source = ["blind_fate"]
+concurrency = ["multiprocessing", "thread"]
+parallel = true
 [tool.coverage.report]
 show_missing = true

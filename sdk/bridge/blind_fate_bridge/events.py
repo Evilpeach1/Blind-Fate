@@ -2,7 +2,7 @@
 
 import argparse
 import sys
-from inspect import isasyncgen, isawaitable, iscoroutine, isgenerator, signature
+from inspect import isasyncgen, isawaitable, iscoroutine, isgenerator
 from operator import attrgetter
 from pathlib import Path
 from time import sleep
@@ -10,20 +10,21 @@ from time import sleep
 import pluggy
 from blind_fate_hooks.events import GROUP, PROJECT, Specification
 
-from blind_fate import Invalid
+from blind_fate import InvalidError, Result
 from blind_fate.runtime import HostError
 from blind_fate.runtime.reader import Reader
 
 from . import registration
 from .catalog import ModuleError, entries, synchronous
 
-__all__ = ["load", "run"]
+__all__ = ("load", "run")
 
 
 def _validate(hook: pluggy.HookImpl) -> None:
-    # Pluggy only forwards declared positional arguments without defaults.
-    if "result" in signature(hook.function).parameters and "result" not in hook.argnames:
+    if "result" not in hook.argnames:
         raise ModuleError("invalid_signature", hook.plugin_name, "result")
+    if hook.opts["specname"] is not None:
+        raise ModuleError("invalid_signature", hook.plugin_name, "specname")
     if not hook.wrapper and not hook.hookwrapper:
         synchronous(hook.function, len(hook.argnames))
 
@@ -36,7 +37,7 @@ def load(name: str, *, distribution: str | None = None) -> pluggy.PluginManager:
     except Exception as exc:
         raise ModuleError("invalid_plugin", name, type(exc).__name__) from exc
     implementations = manager.hook.after_commit.get_hookimpls()
-    if all(hook.wrapper or hook.hookwrapper for hook in implementations):
+    if not implementations:
         raise ModuleError("missing_hook", name)
     for hook in implementations:
         _validate(hook)
@@ -60,6 +61,18 @@ def _notify(manager: pluggy.PluginManager, name: str, result: object, offset: in
         raise ModuleError("plugin_failed", name, str(offset), type(exc).__name__) from exc
 
 
+def _deliver(
+    manager: pluggy.PluginManager,
+    name: str,
+    results: tuple[Result[object, object, object], ...],
+    after: int,
+) -> int:
+    for result in results:
+        after = result.entry.offset
+        _notify(manager, name, result, after)
+    return after
+
+
 def run(
     name: str,
     path: Path,
@@ -72,19 +85,19 @@ def run(
     reader = Reader(path)
     end = reader.offset
     if after is None and not follow:
-        raise Invalid("missing_position")
+        raise InvalidError("missing_position")
     if after is None:
         after = end
     if type(after) is not int or not 0 <= after <= end:
-        raise Invalid("invalid_page")
+        raise InvalidError("invalid_page")
     manager = load(name, distribution=distribution)
     while follow or after < end:
-        result = reader.read(after)
-        if result is None:
+        limit = 100 if follow else min(100, end - after)
+        results = reader.read_many(after, limit)
+        if not results:
             sleep(0.1)
             continue
-        _notify(manager, name, result, after + 1)
-        after += 1
+        after = _deliver(manager, name, results, after)
     return after
 
 
@@ -112,7 +125,7 @@ def main() -> int:
         parser.error("run requires --after or --follow")
     try:
         run(args.name, args.path, distribution=args.distribution, after=args.after, follow=args.follow)
-    except (ModuleError, Invalid, HostError) as exc:
+    except (ModuleError, InvalidError, HostError) as exc:
         print(exc, file=sys.stderr)
         return 2
     except KeyboardInterrupt:

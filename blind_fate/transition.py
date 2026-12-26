@@ -16,13 +16,12 @@ from .contracts import (
     Rules,
     S,
     Sample,
-    Unavailable,
+    UnavailableError,
     Value,
 )
+from .limits import MAX_BYTES
 from .validation import fault_status, validate_decoded
-from .values import Invalid, check_notes, immutable
-
-MAX_BYTES = 64 * 1024 * 1024
+from .values import InvalidError, check_notes, validate_change
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,9 +38,9 @@ def read(
         return None, "invalid_payload"
     try:
         decoded = decode(sample)
-    except Unavailable:
+    except UnavailableError:
         raise
-    except Invalid:
+    except InvalidError:
         return None, "decoder_rejected"
     except Exception:
         return None, "decoder_failed"
@@ -58,14 +57,13 @@ def _validate(change: Change[S, E], old: S, reserved_notes: int) -> None:
         or type(change.state) is not type(old)
         or type(change.events) is not tuple
     ):
-        raise Invalid("invalid_transition")
+        raise InvalidError("invalid_transition")
     check_notes(change.notes, reserved=reserved_notes)
-    immutable(change.state)
-    immutable(change.events)
+    validate_change(change.state, change.events)
 
 
 def _rule_error(exc: Exception) -> str:
-    if isinstance(exc, Unavailable):
+    if isinstance(exc, UnavailableError):
         raise exc
     return "rule_failed"
 
@@ -93,7 +91,7 @@ def apply(
     current = Observation(entry.config, gate.point, decoded.value)
     try:
         change = rules.advance(old.state, None if gate.jumped else old.previous, current)
-    except Invalid:
+    except InvalidError:
         return _skip(old, gate, entry, "rejected", "rule_rejected")
     except Exception as exc:
         return _skip(old, gate, entry, "failed", _rule_error(exc))

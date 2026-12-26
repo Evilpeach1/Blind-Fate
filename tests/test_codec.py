@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from blind_fate import Decoded, EventId, Gap, Invalid, SessionConfig, Source
+from blind_fate import Decoded, EventId, Gap, InvalidError, SessionConfig, Source
 from blind_fate.runtime import Codec, FormatError, Plugin, Runtime
 
 from .support import CONFIG, Counter, new, read, sample
@@ -26,6 +26,23 @@ def read_decimal(item):
 
 
 class StorageFormat(TestCase):
+    def test_format_one_cannot_be_read_or_rewritten(self):
+        from blind_fate.runtime.reader import Reader
+
+        plugin = Plugin(CONFIG, read, Counter())
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "wrong.db"
+            with Runtime(plugin, path) as host:
+                host.accept(sample(1))
+            with closing(sqlite3.connect(path, isolation_level=None)) as db:
+                db.execute("PRAGMA user_version=1")
+            before = path.read_bytes()
+            with self.assertRaisesRegex(FormatError, "unsupported_journal"):
+                Reader(path)
+            with self.assertRaisesRegex(FormatError, "unsupported_journal"):
+                Runtime(plugin, path)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_constructor_must_accept_exactly_the_stored_fields(self):
         @dataclass(frozen=True, slots=True)
         class NeedsArgument:
@@ -67,7 +84,7 @@ class StorageFormat(TestCase):
         self.assertNotEqual(symbol, pair)
         with self.assertRaises(FormatError):
             codec.encode((pair,))
-        with self.assertRaises(Invalid):
+        with self.assertRaises(InvalidError):
             Source(pair, "scope", 1, "name", "synthetic")
         s = new(lambda _: Decoded(pair))
         self.assertEqual(s.accept(sample(1)).notes, ("invalid_decoding",))

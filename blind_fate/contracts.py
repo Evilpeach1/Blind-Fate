@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Generic, Protocol, TypeVar
 
-from .values import Invalid, code, natural, valid_text
+from .limits import MAX_SOURCE_LENGTH
+from .values import InvalidError, code, natural, valid_text
 
 Value = TypeVar("Value")
 S = TypeVar("S")
@@ -20,11 +21,11 @@ class Source:
 
     def __post_init__(self) -> None:
         if not natural(self.generation) or any(
-            not valid_text(x, 128) or not x.strip() for x in (self.run, self.scope, self.name)
+            not valid_text(x, MAX_SOURCE_LENGTH) or not x.strip() for x in (self.run, self.scope, self.name)
         ):
-            raise Invalid("invalid_source")
+            raise InvalidError("invalid_source")
         if type(self.kind) is not str or self.kind not in ("capture", "recording", "synthetic", "preview"):
-            raise Invalid("unknown_source_kind")
+            raise InvalidError("unknown_source_kind")
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +35,7 @@ class SessionConfig:
 
     def __post_init__(self) -> None:
         if type(self.source) is not Source or not code(self.revision):
-            raise Invalid("invalid_configuration")
+            raise InvalidError("invalid_configuration")
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -51,7 +52,7 @@ class Gap:
 
     def __post_init__(self) -> None:
         if not code(self.reason):
-            raise Invalid("invalid_gap")
+            raise InvalidError("invalid_gap")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +88,7 @@ class Change(Generic[S, E]):
     notes: tuple[str, ...] = ()
 
 
-class Unavailable(RuntimeError):
+class UnavailableError(RuntimeError):
     """An isolated dependency was unavailable. Do not consume or commit this input."""
 
 
@@ -133,7 +134,7 @@ class Result(Generic[S, Value, E]):
             return ()
         header = self.entry.header
         if self.status != "accepted" or type(header) is not Header or header.sequence is None:
-            raise Invalid("unscoped_event")
+            raise InvalidError("unscoped_event")
         sequence = header.sequence
         return tuple((EventId(self.entry.config, sequence, i), e) for i, e in enumerate(self.events))
 

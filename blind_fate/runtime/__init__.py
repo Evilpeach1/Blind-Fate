@@ -6,18 +6,18 @@ from .codec import Codec
 from .contracts import (
     BatchStore,
     CheckpointStore,
-    Deadline,
+    DeadlineError,
     FormatError,
     HostError,
     Limits,
     Plugin,
-    StaleWriter,
+    StaleWriterError,
     Stats,
     StorageError,
     Store,
     VerifiedStore,
     VersionedRules,
-    WorkerLost,
+    WorkerLostError,
 )
 from .latest import Latest, Token
 
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .engine import Runtime
     from .journal import CheckpointJournal, VerifiedJournal
 
-__all__ = [
+__all__ = (
     "CheckpointJournal",
     "CheckpointStore",
     "Codec",
@@ -33,7 +33,7 @@ __all__ = [
     "VerifiedStore",
     "VersionedRules",
     "BatchStore",
-    "Deadline",
+    "DeadlineError",
     "FormatError",
     "HostError",
     "Latest",
@@ -41,12 +41,12 @@ __all__ = [
     "Limits",
     "Plugin",
     "Runtime",
-    "StaleWriter",
+    "StaleWriterError",
     "Stats",
     "Store",
     "StorageError",
-    "WorkerLost",
-]
+    "WorkerLostError",
+)
 
 
 def __getattr__(name: str) -> object:

@@ -5,9 +5,10 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
-from blind_fate import Change, Decoded, Gap, Invalid, Sample
-from blind_fate.runtime import Codec, FormatError, Plugin, Runtime, StorageError, WorkerLost
+from blind_fate import Change, Decoded, Gap, InvalidError, Sample
+from blind_fate.runtime import Codec, FormatError, Plugin, Runtime, StorageError, WorkerLostError
 from blind_fate.runtime.reader import Reader, Record
 
 from .sensor import Reading, build
@@ -50,17 +51,32 @@ class ReadOnly(TestCase):
             rows = writer.accept_many((sample(1), Gap(), sample(3, b"42")))
             self.assertEqual(reader.offset, 3)
             self.assertEqual(tuple(reader.read(i) for i in range(3)), rows)
+            self.assertEqual(reader.read_many(), rows)
+            self.assertEqual(reader.read_many(1, 2), rows[1:])
+            self.assertEqual(reader.read_many(3), ())
             self.assertEqual(reader.read().messages(), rows[0].messages())
             self.assertIsNone(reader.read(3))
             for after in (False, 1.0, -1, 4, 2**63 - 1, 2**63):
-                with self.subTest(after=after), self.assertRaises(Invalid):
+                with self.subTest(after=after), self.assertRaises(InvalidError):
                     reader.read(after)
-            with self.assertRaises(WorkerLost):
+            for limit in (False, 0, 1001):
+                with self.subTest(limit=limit), self.assertRaises(InvalidError):
+                    reader.read_many(0, limit)
+            with self.assertRaises(WorkerLostError):
                 writer.accept_many((sample(4), sample(5, b"43")))
             self.assertIsNone(reader.read(3))
         with Runtime(self.plugin, self.path) as restored:
             self.assertEqual(restored.history(), rows)
             self.assertEqual(restored.accept(sample(4)), reader.read(3))
+
+    def test_read_many_uses_one_connection_and_closes_before_return(self):
+        with Runtime(self.plugin, self.path) as writer:
+            expected = writer.accept_many(tuple(sample(index) for index in range(1, 8)))
+        reader = Reader(self.path)
+        connect = sqlite3.connect
+        with patch("blind_fate.runtime.reader.sqlite3.connect", wraps=connect) as opened:
+            self.assertEqual(reader.read_many(limit=7), expected)
+            opened.assert_called_once()
 
     def test_custom_types_do_not_require_application_imports(self):
         plugin = build()
@@ -106,7 +122,7 @@ class ReadOnly(TestCase):
             self.assertEqual(len(result.entry.decoded.value), 1365)
             self.assertTrue(all(type(value) is Record for value in result.entry.decoded.value))
 
-    def test_readers_reject_invalid_receipts_before_delivery(self):
+    def test_readers_reject_invalid_results_before_delivery(self):
         codec = Codec(())
         with (
             Runtime(self.plugin, self.path) as writer,

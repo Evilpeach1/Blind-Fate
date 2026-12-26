@@ -1,6 +1,6 @@
-# 给已有应用安装 Pluggy 插件
+# 模块搭建与 Pluggy 插件
 
-使用 SQLite 保存结果的应用可以单独增加报表、统计和导出功能。原应用照常运行。每个插件用自己的 Python 环境和进程，按提交顺序读取结果。安装包本身不会启用插件。
+使用 SQLite 保存结果的应用可以单独增加报表、统计和导出功能。原应用照常运行。事件插件由独立读取命令在单独进程中运行，按提交顺序读取结果。安装包本身不会启用插件。
 
 ## 试运行报表
 
@@ -38,16 +38,16 @@ $db = Join-Path $folder "sensor.db"
 
 按 Ctrl+C 停止该插件。升级时，在这个环境安装新版本，再单独启动它。卸载示例插件使用 `& $python -m pip uninstall blind-fate-report`。其他插件可以继续运行。
 
-## 编写插件
+## 只读事件插件
 
-在 Python 包的 `pyproject.toml` 中声明入口。完整示例见 [pyproject.toml](../examples/report/pyproject.toml)。
+只提供事件钩子时，可直接把带标记的模块作为入口。仓库里的[组合示例](../examples/report/pyproject.toml)同时提供计算能力，使用 `report = "blind_fate_report:report"` 延迟加载事件标记。以下为独立事件包的写法。
 
 ```toml
 [project.entry-points."blind_fate.events.v1"]
-report = "blind_fate_report"
+report = "blind_fate_summary"
 ```
 
-在 `blind_fate_report.py` 中编写同步函数。
+在 `blind_fate_summary.py` 中编写同步函数。只有独立输出命令才使用标准输出，计算模块不能打印。
 
 ```python
 from blind_fate_hooks.events import hookimpl
@@ -57,9 +57,9 @@ def after_commit(result):
     print(result.entry.offset, result.status, len(result.events))
 ```
 
-[Pluggy](https://pluggy.readthedocs.io/en/stable/) 提供插件管理、注册和调用接口。钩子名称与参数由宿主声明。这里的 `after_commit(result)` 定义在 [blind_fate_hooks.events](../sdk/hooks/blind_fate_hooks/events.py)。`hookimpl` 和 `hookspec` 直接使用 Pluggy 的标记。支持 `specname`、`wrapper` 和省略不需要的参数。
+[Pluggy](https://pluggy.readthedocs.io/en/stable/) 提供插件管理、注册和调用接口。钩子名称与参数由宿主声明。这里的 `after_commit(result)` 定义在 [blind_fate_hooks.events](../sdk/hooks/blind_fate_hooks/events.py)。`hookimpl` 和 `hookspec` 直接使用 Pluggy 的标记。事件实现须同步，并按声明签名接收 `result`。读取端允许 Pluggy 的 `wrapper`、`hookwrapper`、`tryfirst` 和 `trylast` 标记，因为它运行在独立命令中，只读取已提交结果，不能改变写者状态或提交。禁止 `specname`，Python 方法名必须与冻结的 `after_commit` 钩子名一致。计算模块和契约校验器不允许这些顺序或包装语义。
 
-每个独立命令只加载一个指定的入口。需要自己管理插件时，`blind_fate_bridge.events.load(name, distribution=...)` 返回原生 [PluginManager](https://pluggy.readthedocs.io/en/stable/api_reference.html)。直接在原应用中调用 `load` 或 `manager.hook` 会在当前进程执行插件代码。需要进程隔离时使用上面的命令。
+每个独立命令只加载一个指定的入口。需要自己管理插件时，`blind_fate_bridge.events.load(name, distribution=...)` 返回原生 [PluginManager](https://pluggy.readthedocs.io/en/stable/api_reference.html)。直接在原应用中调用 `load` 或 `manager.hook` 会在当前进程执行插件代码。需要进程隔离时使用上面的命令。事件消费者异常会被读取命令报告，不会改变已经提交的回执或阻止写入者继续工作。
 
 ## 数据和失败处理
 
@@ -69,6 +69,124 @@ def after_commit(result):
 - 插件自行保存最后成功处理的 `result.entry.offset` 和 `result.entry.config`。重启时使用对应存档和 `--after`。未指定 `--after` 的 `--follow` 会跳过停机期间的记录。重试可能重复处理，写入外部系统时应使用会话和位置，或使用 `EventId` 去重。
 - 只安装可信插件。运行命令以只读方式打开存档，进程仍有当前系统账户的权限。需要限制文件访问时使用单独的系统账户和文件权限。
 
-## 会改变计算结果的插件
+## 计算模块的装配
 
 解码器和规则分别使用 `blind_fate.decoder.v2` 与 `blind_fate.rules.v2`。校验器使用 `blind_fate.contract.v1` 和 `get_contract(schema)`。这些接口继续通过 `connect(source, decoder=..., rules=...)` 明确选择。同组同名的实现会被拒绝，避免悄悄替换原模块。变更规则语义时应使用新版本标识并验证历史数据。仅使用内存中的 `Session` 或自定义存储时，以上 SQLite 命令无法直接读取数据。
+
+### 命名和版本
+
+| 项目 | 示例及约束 |
+| --- | --- |
+| 发行包 | `blind-fate-sensor`，小写连字符，单独使用语义化版本。先确认包名与导入名不冲突。 |
+| 导入名 | `blind_fate_sensor`，使用 snake_case。工厂、记录、校验函数和规则类放在可导入的模块顶层，避免依赖主脚本。 |
+| 入口 | `sensor.level`，完整匹配 `[a-z][a-z0-9._-]{0,63}`。名称发布后冻结。 |
+| 数据契约 | `sensor.level.v1`。契约入口名必须等于 schema。数据语义改变时另开 schema，不改已有行为。 |
+| revision | 如 `v1`，与入口同样使用小写字母起头的代码。规则或数据含义变化时修改，等价优化可保持。 |
+| 接口代际 | SDK v2 定义解码器和规则，hooks v1 定义两种钩子。发行包升级不能代替代际、schema 或 revision 的选择。 |
+
+独立项目最小目录为 `pyproject.toml`、`blind_fate_sensor/__init__.py`、`blind_fate_sensor/py.typed`、一屏 README 和 `tests/`。组件只依赖所需的契约包，不能依赖内核或桥接实现。下面是组合包模板。只提供解码器和规则时去掉 hooks 依赖和契约入口，单独提供契约时只保留 hooks 依赖和契约入口。TOML 中含点号的入口名要加引号。
+
+```toml
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blind-fate-sensor"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = ["blind-fate-sdk>=2,<3", "blind-fate-hooks>=1.1,<2"]
+
+[project.entry-points."blind_fate.decoder.v2"]
+"sensor.level" = "blind_fate_sensor:decoder"
+
+[project.entry-points."blind_fate.rules.v2"]
+"sensor.level" = "blind_fate_sensor:ruleset"
+
+[project.entry-points."blind_fate.contract.v1"]
+"sensor.level.v1" = "blind_fate_sensor"
+
+[tool.setuptools]
+packages = ["blind_fate_sensor"]
+
+[tool.setuptools.package-data]
+blind_fate_sensor = ["py.typed"]
+```
+
+将以下内容保存为 `blind_fate_sensor/__init__.py`。模板和仓库示例使用相同入口，请分别安装到不同环境，避免注册歧义。
+
+```python
+from blind_fate_hooks.v1 import Contract, hookimpl
+from blind_fate_sdk.v2 import Decoder, Reading, RejectError, Ruleset, Update
+
+SCHEMA = "sensor.level.v1"
+
+
+def accepts(value):
+    return type(value) is int and 0 <= value <= 100
+
+
+@hookimpl
+def get_contract(schema):
+    return Contract(schema=SCHEMA, accepts=accepts)
+
+
+def decode(frame):
+    if frame.content == b"?":
+        return Reading(None, ("missing",))
+    if len(frame.content) > 3 or not frame.content.isdigit():
+        raise RejectError
+    return Reading(int(frame.content))
+
+
+class Level:
+    def initial(self):
+        return 0
+
+    def advance(self, state, previous, current):
+        events = () if previous is None else (current.value - previous.value,)
+        return Update(current.value, events)
+
+
+def decoder():
+    return Decoder(schema=SCHEMA, revision="v1", decode=decode, records=())
+
+
+def ruleset():
+    return Ruleset(schema=SCHEMA, revision="v1", rules=Level(), records=())
+```
+
+### 解码器和规则
+
+- 解码工厂无参数，返回 `Decoder`。同步 `decode(frame)` 接收只读 `Frame.content`，大小 1 B–64 MiB。缺测用 `Reading(None, notes)`，结果为 `rejected/no_observation`。确定非法时抛 `RejectError`，得到 `rejected/decoder_rejected`。真实故障原样抛出，得到 `failed/decoder_failed`。禁止保留原始帧、来源对象、截图或设备句柄。解码注记最多 64 条，存于 `entry.decoded.notes`。
+- 规则工厂无参数，返回 `Ruleset`。实现 `initial()` 和 `advance(state, previous, current)`。首条、跳号、中断、拒绝、失败后 `previous` 可以为 `None`。返回 `Update(state, events, notes)`，新旧状态类型必须完全一致。状态阶段用字段表达。事件、注记均为元组。把规则注记控制在 63 条内，以便跳号时插入 `sequence_gap`。无跳号时内核允许 64 条。
+- 相同输入在独立进程中必须得到相同结果。用新值或 `dataclasses.replace` 更新状态。将时间、随机结果和外部观察显式作为输入，禁止在解码、规则或校验器中读取时钟、环境、文件、网络或设备。禁止可变全局缓存、导入即连接、后台线程、协程、生成器、标准输出和跨模块私有调用。
+- 业务拒绝只用 SDK 的 `RejectError`。禁止吞掉异常或把宿主的 `InvalidError`、`UnavailableError`、`BusyError` 当作业务拒绝。宿主的 `BusyError` 表示竞争未获处理权，`UnavailableError` 表示依赖不可用，二者均不消费该输入。详见[失败语义](design.md#limits)。
+
+### 契约和记录
+
+每个 schema 注册一个普通 `@hookimpl` 的 `get_contract(schema)`。返回同名 `Contract`，`accepts(value)` 为顶层纯函数，必须返回严格的 bool。范围外返回 False，异常按故障处理。契约禁止 `wrapper`、`hookwrapper`、`tryfirst`、`trylast` 和多实现。每次解析都建立本地管理器，状态路径只调用普通函数。读取插件可以使用独立 Pluggy 调用的包装器，不能参与状态转换或写回内核。回调返回值不影响提交，耗时处理放到读取端自己的工作队列。
+
+可用值为 `None`、严格 bool、绝对值最多 128 位的整数、最多 1024 个字符的有效 Unicode 字符串、有限 Decimal（系数最多 64 位且调整指数绝对值最多 128）、元组及注册记录。记录必须是 `@dataclass(frozen=True, slots=True)`，直接继承 object，字段都参与初始化，不能自定义相等方法。将类型放入 `records`，解码与规则合并后同一类名只能指向同一类型。不要使用标量子类、浮点数、字节串、可变容器、路径或函数。映射可表示为有序键值对元组，小数也可用定点整数。
+
+记录类名、字段名和顺序保存在结果中，是当前 schema 的持久化接口。发布后不要在原 schema 内重命名或重排。结构确需变化时，新增 schema 和新记录类名，并继续提供旧 schema 的实现供旧流读取。应用通过新的显式流身份承接新结构，不自动迁移或猜测旧字段。升级后的发行包可同时包含新旧入口，既有应用只需安装该包，旧流继续选择旧 schema，新流选择新 schema。若要打开旧流却卸载了旧入口，内核会在打开库前报告缺失模块。
+
+解码值最多 4096 个节点。新状态与事件元组合计最多 4096 个节点，各自从深度 0 开始，最大深度 16。根和每次重复引用均计数。注解不会替代字段校验，整数须用 `type(value) is int` 排除布尔值。超限或非法转换不改变旧状态。
+
+### 在宿主中选择
+
+在示例环境中执行 `blind-fate-modules check sensor.level sensor.level`。查询 `query("decoder", "sensor.level", api=2)` 仅读元数据。显式调用 `connect(source, decoder="sensor.level", rules="sensor.level")` 得到 `Plugin`，随后才交给 `Runtime(plugin, path)`。新语义另选路径。未选择的模块不会执行。宿主自定义存储应使用 `Store`、`BatchStore`、`CheckpointStore` 或 `VerifiedStore`，按[检查点约定](design.md#检查点与重放)实现事务与恢复。
+
+### 发布前自测清单
+
+安装[组合示例](../examples/report/)后，在仓库根目录运行 `python -B -m unittest discover -s examples/report/tests`。完整安装与回退检查使用 `python -B -X utf8 -m tools.compat_check`。外部模块作者需在自己的项目中覆盖下列场景。
+
+1. 在只装 SDK 的环境导入计算模块并调用工厂。在只装 hooks 的环境导入契约和事件实现。
+2. 分别测试缺测、明确拒绝、真实故障，核对解码结果和异常类型。
+3. 两个独立进程处理相同输入，比较编码字节。
+4. 接收、重开、全量核对、追加、再重开。比较回执、事件、快照。
+5. 测试首条、跳号、Gap 后的空前驱，确认没有跨中断推断。
+6. 覆盖 63 条注记与跳号、节点边界、超深、超长、超限及失败保留旧状态。
+7. 安装与卸载前后对比无关会话的结果和计数。断言查询没有把插件加入 `sys.modules`。重名、缺失和畸形模块在开库前拒绝。
+8. 确认事件不可变，重放两次不会再次执行回调。回调异常、阻塞或退出不阻断写者。
+9. 对声明范围内外分别断言 `is True` 和 `is False`。重复注册、错误 schema、异步校验和顺序标记必须在装配阶段失败。

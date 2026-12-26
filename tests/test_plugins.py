@@ -1,6 +1,7 @@
 """Verify package discovery, validation and replay through the public SDK."""
 
 import sys
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -54,6 +55,62 @@ def ruleset():
     return Ruleset(schema="test.number", revision="v1", rules=Sum())
 
 
+def local_decoder():
+    return replace(decoder(), decode=lambda frame: decode(frame))
+
+
+def local_rules():
+    class Local(Sum):
+        pass
+
+    return replace(ruleset(), rules=Local())
+
+
+def local_record():
+    @dataclass(frozen=True, slots=True)
+    class Local:
+        value: int
+
+    return replace(decoder(), records=(Local,))
+
+
+def conflicting_decoder():
+    from tests.sensor import Reading
+
+    return replace(decoder(), records=(Reading,))
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    other: str
+
+
+def conflicting_rules():
+    return replace(ruleset(), records=(Reading,))
+
+
+def bad_signature():
+    return replace(decoder(), decode=decoder)
+
+
+async def async_decoder():
+    return decoder()
+
+
+def generator():
+    yield decoder()
+
+
+class Check:
+    @staticmethod
+    def validate(value):
+        return True
+
+
+def non_boolean(value):
+    return 1
+
+
 class Plugins(TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
@@ -73,7 +130,100 @@ class Plugins(TestCase):
         info = self.folder / "test_plugin-1.dist-info"
         info.mkdir()
         (info / "METADATA").write_text("Name: test-plugin\nVersion: 1\n", encoding="utf8")
-        (info / "entry_points.txt").write_text(ENTRIES, encoding="utf8")
+        self.entries = info / "entry_points.txt"
+        self.entries.write_text(ENTRIES, encoding="utf8")
+
+    def connect(self):
+        return self.bridge.connect(SOURCE, decoder="test.number", rules="test.sum")
+
+    def check_error(self, code):
+        with self.assertRaises(self.bridge.ModuleError) as caught:
+            self.connect()
+        self.assertEqual(caught.exception.code, code)
+
+    def test_activation_must_fail_before_spawn(self):
+        for factory, replacement, code in (
+            ("decoder", "local_decoder", "activation_failed"),
+            ("ruleset", "local_rules", "activation_failed"),
+            ("decoder", "local_record", "invalid_record"),
+            ("decoder", "bad_signature", "invalid_signature"),
+            ("decoder", "async_decoder", "synchronous_required"),
+            ("decoder", "generator", "synchronous_required"),
+        ):
+            with self.subTest(replacement=replacement):
+                self.entries.write_text(ENTRIES.replace(":" + factory, ":" + replacement), "utf8")
+                self.check_error(code)
+        self.entries.write_text(ENTRIES, "utf8")
+        self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_contract_must_be_present_and_unique(self):
+        self.entries.write_text(ENTRIES.split("[blind_fate.contract")[0], "utf8")
+        self.check_error("missing_module")
+
+    def test_same_schema_cannot_hide_a_different_record(self):
+        text = ENTRIES.replace(":decoder", ":conflicting_decoder").replace(":ruleset", ":conflicting_rules")
+        self.entries.write_text(text, "utf8")
+        self.check_error("record_name_conflict")
+
+    def test_unselected_provider_is_not_imported(self):
+        module = self.folder / "sentinel_module.py"
+        module.write_text("raise AssertionError('imported')", "utf8")
+        self.entries.write_text(
+            ENTRIES.replace(
+                "[blind_fate.rules.v2]", "test.other = sentinel_module:bad\n[blind_fate.rules.v2]"
+            ),
+            "utf8",
+        )
+        self.assertTrue(self.bridge.providers())
+        self.assertEqual(self.bridge.query("decoder", "test.other").api, 2)
+        self.assertNotIn("sentinel_module", sys.modules)
+        self.assertEqual(self.connect().config.source, SOURCE)
+        self.assertNotIn("sentinel_module", sys.modules)
+        with self.assertRaisesRegex(self.bridge.ModuleError, "activation_failed"):
+            self.bridge.connect(SOURCE, decoder="test.other", rules="test.sum")
+        self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_order_flags_are_not_contracts(self):
+        from blind_fate_hooks.v1 import Contract, hookimpl
+
+        for option in ("tryfirst", "trylast"):
+            with self.subTest(option=option):
+
+                class Ordered:
+                    @hookimpl(**{option: True})
+                    def get_contract(self, schema):
+                        return Contract(schema=schema, accepts=accepts)
+
+                with patch(__name__ + ".validator", Ordered()):
+                    self.check_error("unsupported_contract_hook")
+
+    def test_validator_must_be_importable_by_name(self):
+        from blind_fate_hooks.v1 import Contract, hookimpl
+
+        class Nested:
+            @hookimpl
+            def get_contract(self, schema):
+                return Contract(schema=schema, accepts=Check.validate)
+
+        with patch(__name__ + ".validator", Nested()):
+            self.check_error("top_level_validator_required")
+        with patch.object(accepts, "__module__", "__main__"):
+            self.check_error("top_level_validator_required")
+
+    def test_validator_must_return_bool(self):
+        from blind_fate_hooks.v1 import Contract, hookimpl
+
+        from blind_fate import Session
+
+        class Wrong:
+            @hookimpl
+            def get_contract(self, schema):
+                return Contract(schema=schema, accepts=non_boolean)
+
+        with patch(__name__ + ".validator", Wrong()):
+            plugin = self.connect()
+        row = Session(plugin.config, plugin.decode, plugin.rules).accept(sample(1))
+        self.assertEqual((row.status, row.entry.fault, row.state), ("failed", "decoder_failed", 0))
 
     def test_plugin_api(self):
         self.assertEqual(check(ROOT / "tools" / "api", self.bridge), [])
@@ -111,5 +261,4 @@ class Plugins(TestCase):
         with self.assertRaisesRegex(self.bridge.ModuleError, "ambiguous_module"):
             self.bridge.connect(SOURCE, decoder="test.number", rules="test.sum")
         path.write_text("[blind_fate.contract.v1]\ntest.number = must_not_import\n", "utf8")
-        with self.assertRaisesRegex(self.bridge.ModuleError, "ambiguous_contract"):
-            self.bridge.connect(SOURCE, decoder="test.number", rules="test.sum")
+        self.check_error("ambiguous_module")

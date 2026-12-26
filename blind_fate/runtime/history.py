@@ -4,11 +4,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from blind_fate import Invalid, Result, SessionConfig
+from blind_fate import InvalidError, Result, SessionConfig
+from blind_fate.limits import MAX_RECORD_BYTES
 from blind_fate.validation import validate_result
 
 from .codec import Codec
-from .contracts import MAX_RECORD_BYTES, FormatError, Store, check_commit
+from .contracts import FormatError, Store, check_commit
 
 
 def decode_result(
@@ -23,7 +24,7 @@ def decode_result(
     row = codec.decode(body, Result)
     try:
         validate_result(row, config, offset, project=project)
-    except Invalid as exc:
+    except InvalidError as exc:
         raise FormatError("invalid_position" if pending else "wrong_page") from exc
     check_commit(row, pending=pending)
     return row

@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from blind_fate import Closed, Gap, Invalid, Session
-from blind_fate.runtime import Codec, Deadline, Limits, Plugin, Runtime, StorageError
+from blind_fate import Gap, InvalidError, Session
+from blind_fate.runtime import Codec, DeadlineError, Limits, Plugin, Runtime, StorageError
 
 from .support import CONFIG, Counter, read, sample
 from .test_host import hang, plugin
@@ -34,16 +34,16 @@ class Batch(TestCase):
     def test_batch_validation_precedes_work(self):
         with Runtime(plugin(), self.path) as host:
             for items in ((), (sample(2),) * 33, (sample(1), object()), [sample(2)]):
-                with self.assertRaises(Invalid):
+                with self.assertRaises(InvalidError):
                     host.accept_many(items)
             self.assertEqual(host.snapshot().offset, 0)
             self.assertEqual(len(host.accept_many(tuple(sample(i) for i in range(32)))), 32)
         store = SharedStore()
-        with Runtime(plugin(), self.path, store_factory=store.open) as app, self.assertRaises(Invalid):
+        with Runtime(plugin(), self.path, store_factory=store.open) as app, self.assertRaises(InvalidError):
             app.accept_many((sample(1), sample(2)))
         self.assertEqual(store.checkpoint(), (0, None))
 
-    def test_oversized_receipts_stop_worker_without_committing_batch(self):
+    def test_oversized_results_replace_worker_without_committing_batch(self):
         local = Session(CONFIG, read, Counter())
         codec = Codec(())
         items = tuple(sample(i) for i in range(1, 5))
@@ -54,22 +54,20 @@ class Batch(TestCase):
                 self.assertEqual(host.accept_many(items[:2]), expected[:2])
             with (
                 patch("blind_fate.runtime.engine.MAX_BATCH_BYTES", sum(sizes[2:]) - 1),
-                self.assertRaisesRegex(Invalid, "^batch_receipt_too_large$"),
+                self.assertRaisesRegex(InvalidError, "^batch_result_too_large$"),
             ):
                 host.accept_many(items[2:])
-            self.assertTrue(host.stats().closed)
+            self.assertFalse(host.stats().closed)
             self.assertEqual((host.stats().committed, host.snapshot().offset), (2, 2))
-            with self.assertRaises(Closed):
-                host.accept(items[2])
+            self.assertEqual(host.accept(items[2]), expected[2])
         with Runtime(plugin(), self.path) as restart:
-            self.assertEqual(restart.history(), expected[:2])
-            self.assertEqual(restart.accept(items[2]), expected[2])
+            self.assertEqual(restart.history(), expected[:3])
 
     def test_oversized_batch_input_keeps_worker_available(self):
         with Runtime(plugin(), self.path) as host:
             with (
                 patch("blind_fate.runtime.engine.MAX_BATCH_BYTES", 1),
-                self.assertRaisesRegex(Invalid, "^batch_input_too_large$"),
+                self.assertRaisesRegex(InvalidError, "^batch_input_too_large$"),
             ):
                 host.accept_many((sample(1), sample(2)))
             self.assertFalse(host.stats().closed)
@@ -77,11 +75,14 @@ class Batch(TestCase):
 
     def test_timeout_after_first_item_leaves_no_commit(self):
         with Runtime(Plugin(CONFIG, hang, Counter()), self.path, limits=Limits(request_ms=250)) as host:
-            with self.assertRaises(Deadline):
+            with self.assertRaises(DeadlineError):
                 host.accept_many((sample(1), sample(2)))
             self.assertEqual(host.stats().committed, 0)
+            self.assertFalse(host.stats().closed)
+            result = host.accept(sample(1))
+            self.assertEqual(result.status, "accepted")
         with Runtime(plugin(), self.path) as restart:
-            self.assertEqual(restart.history(), ())
+            self.assertEqual(restart.history(), (result,))
 
     def test_transaction_rollback_after_middle_insert(self):
         with Runtime(plugin(), self.path) as host:

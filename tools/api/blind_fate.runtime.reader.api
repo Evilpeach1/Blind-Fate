@@ -3,6 +3,7 @@ blind_fate.runtime.reader.Reader(object)
     property config(self) -> blind_fate.contracts.SessionConfig
     property offset(self) -> int
     read(self, after: int = 0) -> Optional[blind_fate.contracts.Result[object, object, object]]
+    read_many(self, after: int = 0, limit: int = 100) -> tuple[blind_fate.contracts.Result[object, object, object], ...]
 blind_fate.runtime.reader.Record(object)
     fields name fields
     frozen=True slots=('name', 'fields')

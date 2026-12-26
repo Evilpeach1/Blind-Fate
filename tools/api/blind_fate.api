@@ -1,14 +1,14 @@
-blind_fate.Busy(RuntimeError)
+blind_fate.BusyError(RuntimeError)
 blind_fate.Change(Generic)
     fields state events notes
     frozen=True slots=('state', 'events', 'notes')
     __init__(self, state: ~S, events: tuple[~E, ...] = (), notes: tuple[str, ...] = ()) -> None
-blind_fate.Closed(RuntimeError)
+blind_fate.ClosedError(RuntimeError)
 blind_fate.Decoded(Generic)
     fields value notes
     frozen=True slots=('value', 'notes')
     __init__(self, value: Optional[~Value], notes: tuple[str, ...] = ()) -> None
-blind_fate.Diverged(Invalid)
+blind_fate.DivergedError(InvalidError)
 blind_fate.Entry(Generic)
     fields config offset header decoded fault
     frozen=True slots=('config', 'offset', 'header', 'decoded', 'fault')
@@ -26,7 +26,7 @@ blind_fate.Header(object)
     fields source sequence sampled_ms
     frozen=True slots=('source', 'sequence', 'sampled_ms')
     __init__(self, source: blind_fate.contracts.Source, sequence: int | None, sampled_ms: int | None) -> None
-blind_fate.Invalid(ValueError)
+blind_fate.InvalidError(ValueError)
 blind_fate.Observation(Generic)
     fields config point value
     frozen=True slots=('config', 'point', 'value')
@@ -68,4 +68,4 @@ blind_fate.Source(object)
     fields run scope generation name kind
     frozen=True slots=('run', 'scope', 'generation', 'name', 'kind')
     __init__(self, run: str, scope: str, generation: int, name: str, kind: str) -> None
-blind_fate.Unavailable(RuntimeError)
+blind_fate.UnavailableError(RuntimeError)

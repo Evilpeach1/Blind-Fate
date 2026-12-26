@@ -12,15 +12,15 @@ from .contracts import (
     S,
     SessionConfig,
     Snapshot,
-    Unavailable,
+    UnavailableError,
     Value,
 )
 from .transition import Position, apply
 from .validation import validate_result
-from .values import Invalid, identical, immutable, natural
+from .values import InvalidError, identical, immutable, natural
 
 
-class Diverged(Invalid):
+class DivergedError(InvalidError):
     """指定位置无法重建。"""
 
 
@@ -35,17 +35,17 @@ def restore_position(config: SessionConfig, old: S, base: Snapshot[S, Value]) ->
         or base.offset == 0
         or type(base.state) is not type(old)
     ):
-        raise Diverged("invalid_base")
+        raise DivergedError("invalid_base")
     seq, ms = base.highest_sequence, base.highest_ms
     if seq is not None and not natural(seq) or ms is not None and (seq is None or not natural(ms)):
-        raise Diverged("invalid_watermark")
+        raise DivergedError("invalid_watermark")
     if config.source.kind == "preview" and seq is not None:
-        raise Diverged("preview_cannot_advance")
+        raise DivergedError("preview_cannot_advance")
     immutable(base.state)
     previous = base.previous
     # Only an accepted input can change state. It records a time and becomes the previous observation.
     if (ms is None or (base.offset == 1 and previous is None)) and not identical(old, base.state):
-        raise Diverged("invalid_base")
+        raise DivergedError("invalid_base")
     if previous is not None:
         _validate_previous(config, previous, seq, ms)
     return Position(base.state, Cursor(base.offset, seq, ms), previous)
@@ -63,7 +63,7 @@ def _validate_previous(
         or ms is None
         or not identical(previous.point, Point(seq, ms))
     ):
-        raise Diverged("invalid_predecessor")
+        raise DivergedError("invalid_predecessor")
     immutable(previous.value)
 
 
@@ -78,7 +78,7 @@ def _replay(
     validate_result(result, config, index)
     gate = admit(config, position.cursor, entry.header)
     if bool(gate.denial) != (entry.decoded is None and entry.fault is None):
-        raise Invalid("unexpected_read")
+        raise InvalidError("unexpected_read")
     position, actual = apply(rules, position, gate, entry)
     if not (
         identical(result.state, actual.state)
@@ -86,7 +86,7 @@ def _replay(
         and identical(result.notes, actual.notes)
         and identical(result.status, actual.status)
     ):
-        raise Invalid("result_changed")
+        raise InvalidError("result_changed")
     return position
 
 
@@ -98,16 +98,16 @@ def rebuild(
     expected: int,
 ) -> Position[S, Value]:
     if not natural(expected):
-        raise Diverged("invalid_length")
+        raise DivergedError("invalid_length")
     for index, result in enumerate(history, position.cursor.offset + 1):
         if index > expected or type(result) is not Result:
-            raise Diverged(f"mismatch_at_{index}")
+            raise DivergedError(f"mismatch_at_{index}")
         try:
             position = _replay(config, rules, position, result, index)
-        except Unavailable:
+        except UnavailableError:
             raise
         except Exception:
-            raise Diverged(f"mismatch_at_{index}") from None
+            raise DivergedError(f"mismatch_at_{index}") from None
     if position.cursor.offset != expected:
-        raise Diverged("incomplete_history")
+        raise DivergedError("incomplete_history")
     return position

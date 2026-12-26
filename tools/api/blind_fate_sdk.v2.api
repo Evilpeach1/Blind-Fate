@@ -14,7 +14,7 @@ blind_fate_sdk.v2.Reading(Generic)
     fields value notes
     frozen=True slots=('value', 'notes')
     __init__(self, value: Optional[~V], notes: tuple[str, ...] = ()) -> None
-blind_fate_sdk.v2.Reject(ValueError)
+blind_fate_sdk.v2.RejectError(ValueError)
 blind_fate_sdk.v2.Rules(Protocol)
     __init__(self, *args, **kwargs)
     advance(self, state: ~S, previous: Optional[blind_fate_sdk.v2.Observation[~V]], current: blind_fate_sdk.v2.Observation[~V]) -> blind_fate_sdk.v2.Update[~S, ~E]

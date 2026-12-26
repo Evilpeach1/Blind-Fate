@@ -16,24 +16,24 @@ from .contracts import (
     SessionConfig,
     Snapshot,
     Source,
-    Unavailable,
+    UnavailableError,
 )
-from .recovery import Diverged
-from .session import Busy, Closed, Session
-from .values import Invalid
+from .recovery import DivergedError
+from .session import BusyError, ClosedError, Session
+from .values import InvalidError
 
-__all__ = [
-    "Busy",
+__all__ = (
+    "BusyError",
     "Change",
-    "Closed",
+    "ClosedError",
     "Decoded",
-    "Diverged",
+    "DivergedError",
     "Entry",
     "EventId",
     "FullReplay",
     "Gap",
     "Header",
-    "Invalid",
+    "InvalidError",
     "Observation",
     "Source",
     "Point",
@@ -43,5 +43,7 @@ __all__ = [
     "Session",
     "Snapshot",
     "SessionConfig",
-    "Unavailable",
-]
+    "UnavailableError",
+)
+
+__version__ = "0.4.1"
