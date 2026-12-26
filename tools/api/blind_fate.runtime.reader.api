@@ -1,0 +1,9 @@
+blind_fate.runtime.reader.Reader(object)
+    __init__(self, path: pathlib.Path)
+    property config(self) -> blind_fate.contracts.SessionConfig
+    property offset(self) -> int
+    read(self, after: int = 0) -> Optional[blind_fate.contracts.Result[object, object, object]]
+blind_fate.runtime.reader.Record(object)
+    fields name fields
+    frozen=True slots=('name', 'fields')
+    __init__(self, name: str, fields: tuple[tuple[str, object], ...]) -> None

@@ -1,0 +1,67 @@
+blind_fate.runtime.BatchStore(Store,Protocol)
+    commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None
+blind_fate.runtime.CheckpointJournal(Journal)
+    __init__(self, path: pathlib.Path, identity: bytes)
+    load_checkpoint(self, through: int) -> tuple[int, bytes | None]
+blind_fate.runtime.CheckpointStore(Store,Protocol)
+    load_checkpoint(self, through: int) -> tuple[int, bytes | None]
+blind_fate.runtime.Codec(object)
+    __init__(self, records: tuple[type[object], ...])
+    decode(self, data: bytes, expected: type[T]) -> T
+    encode(self, value: object) -> bytes
+blind_fate.runtime.Deadline(WorkerLost)
+blind_fate.runtime.FormatError(HostError)
+blind_fate.runtime.HostError(RuntimeError)
+blind_fate.runtime.Latest(object)
+    __init__(self, config: blind_fate.contracts.SessionConfig, *, clock_ns: collections.abc.Callable[[], int] = <built-in function perf_counter_ns>)
+    claim(self, token: blind_fate.runtime.latest.Token) -> bool
+    close(self) -> None
+    invalidate(self) -> None
+    offer(self, sample: blind_fate.contracts.Sample, *, until_ns: int) -> str
+    take(self) -> tuple[blind_fate.runtime.latest.Token, blind_fate.contracts.Sample] | None
+blind_fate.runtime.Limits(object)
+    fields startup_ms request_ms
+    frozen=True slots=('startup_ms', 'request_ms')
+    __init__(self, startup_ms: int = 15000, request_ms: int = 2000) -> None
+blind_fate.runtime.Plugin(Generic)
+    fields config decode rules records
+    frozen=True slots=('config', 'decode', 'rules', 'records')
+    __init__(self, config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~V]], rules: blind_fate.contracts.Rules[~S, ~V, ~E], records: tuple[type[object], ...] = ()) -> None
+blind_fate.runtime.Runtime(Generic)
+    __enter__(self) -> Self
+    __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: traceback | None) -> None
+    __init__(self, plugin: blind_fate.runtime.contracts.Plugin[~S, ~V, ~E], path: pathlib.Path, *, limits: blind_fate.runtime.contracts.Limits = Limits(startup_ms=15000, request_ms=2000), store_factory: collections.abc.Callable[[pathlib.Path, bytes], blind_fate.runtime.contracts.Store] = <class 'blind_fate.runtime.journal.Journal'>)
+    accept(self, item: blind_fate.contracts.Sample | blind_fate.contracts.Gap) -> blind_fate.contracts.Result[~S, ~V, ~E]
+    accept_many(self, items: tuple[blind_fate.contracts.Sample | blind_fate.contracts.Gap, ...]) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
+    close(self) -> None
+    history(self, after: int = 0, limit: int = 100) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
+    snapshot(self) -> blind_fate.contracts.Snapshot[~S, ~V]
+    stats(self) -> blind_fate.runtime.contracts.Stats
+blind_fate.runtime.StaleWriter(StorageError)
+blind_fate.runtime.Stats(object)
+    fields committed counts last_offset worker_pid worker_total_ns storage_total_ns slowest_ns last_error closed
+    frozen=True slots=('committed', 'counts', 'last_offset', 'worker_pid', 'worker_total_ns', 'storage_total_ns', 'slowest_ns', 'last_error', 'closed')
+    __init__(self, committed: int, counts: tuple[tuple[str, int], ...], last_offset: int, worker_pid: int, worker_total_ns: int, storage_total_ns: int, slowest_ns: int, last_error: str | None, closed: bool) -> None
+blind_fate.runtime.StorageError(HostError)
+blind_fate.runtime.Store(Protocol)
+    __init__(self, *args, **kwargs)
+    checkpoint(self) -> tuple[int, bytes | None]
+    close(self) -> None
+    commit(self, previous: int, result: bytes, checkpoint: bytes) -> None
+    rows(self, after: int, through: int) -> collections.abc.Iterator[bytes]
+blind_fate.runtime.Token(object)
+    fields config sequence until_ns
+    frozen=True slots=('config', 'sequence', 'until_ns')
+    __init__(self, config: blind_fate.contracts.SessionConfig, sequence: int, until_ns: int) -> None
+blind_fate.runtime.VerifiedJournal(Journal)
+    __init__(self, path: pathlib.Path, identity: bytes)
+    bind(self, revision: str) -> None
+    commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None
+    confirm(self, count: int, head: bytes | None) -> None
+    load_checkpoint(self, through: int) -> tuple[int, bytes | None]
+    rows(self, after: int, through: int) -> collections.abc.Iterator[bytes]
+blind_fate.runtime.VerifiedStore(CheckpointStore,Protocol)
+    bind(self, revision: str) -> None
+    confirm(self, count: int, head: bytes | None) -> None
+blind_fate.runtime.VersionedRules(FullReplay)
+blind_fate.runtime.WorkerLost(HostError)

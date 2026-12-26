@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blind-fate-bridge"
+version = "2.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = ["blind-fate-sdk>=2,<3","blind-fate>=0.4.1,<0.5","blind-fate-hooks>=1.1,<2","pluggy>=1.6,<2"]
+
+[project.scripts]
+blind-fate-modules = "blind_fate_bridge.cli:main"
+blind-fate-events = "blind_fate_bridge.events:main"
+
+[tool.setuptools]
+packages = ["blind_fate_bridge"]
+
+[tool.setuptools.package-data]
+blind_fate_bridge = ["py.typed"]

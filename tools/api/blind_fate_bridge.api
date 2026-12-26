@@ -1,0 +1,8 @@
+blind_fate_bridge.ModuleError(ValueError)
+blind_fate_bridge.Provider(object)
+    fields capability name api distribution version _entry
+    frozen=True slots=('capability', 'name', 'api', 'distribution', 'version', '_entry')
+    __init__(self, capability: str, name: str, api: int, distribution: str, version: str, _entry: importlib.metadata.EntryPoint) -> None
+blind_fate_bridge.connect(source: blind_fate.contracts.Source, *, decoder: str, rules: str) -> blind_fate.runtime.contracts.Plugin[typing.Any, typing.Any, typing.Any]
+blind_fate_bridge.providers() -> tuple[blind_fate_bridge.catalog.Provider, ...]
+blind_fate_bridge.query(capability: str, name: str, *, api: int = 2) -> blind_fate_bridge.catalog.Provider

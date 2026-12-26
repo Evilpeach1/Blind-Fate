@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blind-fate"
+version = "0.4.1"
+requires-python = ">=3.12,<3.14"
+description = "Blind Fate session kernel and isolated runtime"
+dependencies = []
+
+[tool.setuptools]
+packages = ["blind_fate", "blind_fate.runtime"]
+
+[tool.setuptools.package-data]
+blind_fate = ["py.typed"]
+"blind_fate.runtime" = ["py.typed"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 108
+[tool.ruff.lint]
+select = ["E4","E7","E9","F","I","B","C90","UP","SIM","RUF100"]
+[tool.ruff.lint.mccabe]
+max-complexity = 9
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+show_error_codes = true
+files = ["blind_fate","sdk","tests/sensor.py"]
+
+[tool.coverage.run]
+branch = true
+source = ["blind_fate"]
+[tool.coverage.report]
+show_missing = true

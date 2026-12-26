@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage*
+*.egg-info/
+dist/
+build/
+*.sqlite*
+*.db
+*.db-*
+*.log
+out/
+data/
+.env
