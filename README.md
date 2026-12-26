@@ -1,20 +1,82 @@
+> **AI has made it possible for people who can’t code to build software. Who’s going to help them maintain it?**
+
 # Blind Fate
 
-[中文说明](README.zh-CN.md) · [Plugin example](examples/report/) · [Design and limits](docs/design.md) · [Changes](CHANGELOG.md)
+*Follow the will of blind fate.*
 
-Blind Fate is a Python state kernel for projects you maintain with coding agents. A new agent can add a feature as a plugin. If it changes an existing rule, you can replay saved history to see whether the results still match.
+### Maintain the software you built with AI, even if you don’t write code.
 
-For example, ask the agent to add a report to an alarm system. Give it the [plugin guide in Chinese](docs/plugins.md) and a [working example](examples/report/). The report runs in a separate process and reads committed results from SQLite, so the agent can leave the alarm code alone.
+[中文说明](README.zh-CN.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
 
-In the [sensor example](tests/sensor.py), two consecutive readings above 100 trigger an alarm. The app reads 101, restarts, then reads 102. Only the second reading should trigger an alarm. Change the rule to fire on the first high reading and reopen the same history under the same session identity. The default replay detects the mismatch and refuses to open the journal.
+## Why I built Blind Fate
 
-Run the [replay demo](tests/replay_demo.py) from the repository root with Python 3.12 or 3.13 and SQLite. It uses a temporary database and prints the results in Chinese. No installation is needed.
+When you first ask an AI to build something, you describe what you want. A few months later, you open a new chat with a different model and try to remember **what it absolutely must leave alone**.
+
+Maybe it took a dozen tries to get one rule right. You remember fixing the bug, but the two sentences explaining why the fix works are buried somewhere in hundreds of messages. The new agent tells you everything still works. How do you check that if you can’t read the code?
+
+**If I deleted every chat and handed the project to another AI, could it pick up where I left off?**
+
+I built Blind Fate to give those rules a home in the project itself. Years later, you should be able to point a new agent at an example and say, “This is what broke last time. Run it again and show me what happens.”
+
+## What does the next agent need?
+
+Blind Fate is a Python state kernel. It processes inputs in order and can record what happened at each step. Your application supplies the rules.
+
+Say Claude helped you build an alarm system with Blind Fate. Months later, you ask Codex how often the alarm went off last week. Show it how to read the saved records in SQLite and which field identifies an alarm. It can then write a separate reporting plugin without touching the code that decides when the alarm goes off.
+
+| Question | Where to look |
+| --- | --- |
+| Where does the new feature go? | Read the [plugin guide](docs/plugins.md), look at the [report plugin](examples/report/) or [try it out](docs/plugins.md#试运行报表). |
+| Which interfaces can I use? What depends on this module? | The [public signatures](tools/api/) list parameters and return types. The [dependency graph](docs/CODEGRAPH.md) shows how the kernel modules fit together. |
+| Does the app still behave the same way? | Run the [tests](tests/) for specific cases and [replay saved history](tests/replay_demo.py) to check past results one step at a time. |
+
+Someone still has to write down why a rule exists. I’d ask the agent to leave a runnable example in the project and a sentence or two explaining why the result is right. Those files will still be there when you start a new chat.
+
+## A prompt to get started
+
+Give your coding agent access to your project and the Blind Fate repository. Replace the last line with what you want to build.
+
+```text
+I want to use Blind Fate to maintain this Python project. I don’t write code.
+Explain changes using examples I can check myself.
+
+Read README.md, docs/plugins.md, docs/design.md and examples/report/ first.
+Look at my project. Tell me what already works, where you plan to make changes
+and which behaviors should stay the same. Ask me about any unclear business rules.
+
+Use a separate module and public interfaces where possible.
+If you need to change the kernel, explain why first.
+Before editing, capture an example of the current behavior.
+Afterward, run the tests and show me the actual results.
+If saved history is available, replay a copy. Tell me what you haven’t verified.
+
+Leave the agreed rules, relevant file paths and test commands in the app’s docs
+so the next agent can pick up the work.
+
+Here’s what I want to do…
+```
+
+For a specific module, give the agent the [full implementation prompt in Chinese](docs/plugins.md#给-ai-的模块实现提示词).
+
+## What replay catches and what it misses
+
+In the [sensor example](tests/sensor.py), the alarm goes off after **two consecutive readings** above 100. The app reads 101, restarts, then reads 102. The alarm should go off on the second reading.
+
+Suppose the agent changes the rule to fire on the first high reading. Both versions end with the alarm on and exactly one alert in the report. The total looks right, but the timing is wrong. By default, when you reopen the journal with the same session identity, Blind Fate replays the saved readings under the new rule. The very first result differs, so Blind Fate refuses to open the journal.
+
+Now change only `> 100` to `>= 100`. Replay passes because both readings exceed 100. It takes another test with 100 and 101 to catch the extra equals sign.
+
+Run both experiments from the repository root with Python 3.12 or 3.13 and SQLite. The [demo](tests/replay_demo.py) prints its results in Chinese. It needs no extra packages and removes its temporary database on exit.
 
 ```sh
 python -B -X utf8 -m tests.replay_demo
 ```
 
-The second example changes `> 100` to `>= 100`. Both rules agree on 101 and 102, so replay passes. The demo then tries 100 and 101 to expose the difference. Each local journal has one writer.
+## Where the project stands
+
+Blind Fate is [MIT licensed](LICENSE). It supports separately installed modules, SQLite journals, replay and worker recovery. It runs locally with one writer per journal.
+
+The project is still young. The demo shows what happens when an alarm rule changes. How much work this saves over years of switching between agents is still an open question. If you’ve handed a project from one agent to another, [tell me what made the handoff difficult](https://github.com/Evilpeach1/Blind-Fate/issues).
 
 ## Run a session and recover it
 
