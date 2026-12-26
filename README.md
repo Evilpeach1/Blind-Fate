@@ -1,8 +1,20 @@
 # Blind Fate
 
-A single-writer Python kernel that turns ordered inputs into immutable state, events and results you can verify by replay.
+[中文说明](README.zh-CN.md) · [Plugin example](examples/report/) · [Design and limits](docs/design.md) · [Changes](CHANGELOG.md)
 
-[中文说明](README.zh-CN.md) · [Limits and recovery](docs/design.md) · [Build a plugin](docs/plugins.md) · [Changes](CHANGELOG.md)
+Blind Fate is a Python state kernel for projects you maintain with coding agents. A new agent can add a feature as a plugin. If it changes an existing rule, you can replay saved history to see whether the results still match.
+
+For example, ask the agent to add a report to an alarm system. Give it the [plugin guide in Chinese](docs/plugins.md) and a [working example](examples/report/). The report runs in a separate process and reads committed results from SQLite, so the agent can leave the alarm code alone.
+
+In the [sensor example](tests/sensor.py), two consecutive readings above 100 trigger an alarm. The app reads 101, restarts, then reads 102. Only the second reading should trigger an alarm. Change the rule to fire on the first high reading and reopen the same history under the same session identity. The default replay detects the mismatch and refuses to open the journal.
+
+Run the [replay demo](tests/replay_demo.py) from the repository root with Python 3.12 or 3.13 and SQLite. It uses a temporary database and prints the results in Chinese. No installation is needed.
+
+```sh
+python -B -X utf8 -m tests.replay_demo
+```
+
+The second example changes `> 100` to `>= 100`. Both rules agree on 101 and 102, so replay passes. The demo then tries 100 and 101 to expose the difference. Each local journal has one writer.
 
 ## Run a session and recover it
 

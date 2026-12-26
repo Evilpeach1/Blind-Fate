@@ -273,6 +273,7 @@ class Architecture(TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 copyfile(path, target)
             sdkgraph.check_packages(root)
+            version = blind_fate.__version__
             for path, old, new in (
                 ("sdk/pyproject.toml", 'license = "MIT"', 'license = "Apache-2.0"'),
                 ("LICENSE", "MIT License", "Apache License"),
@@ -285,7 +286,7 @@ class Architecture(TestCase):
                     'packages = ["blind_fate_sdk", "blind_fate"]',
                 ),
                 ("examples/report/pyproject.toml", "blind-fate-sdk>=2,<3", "blind-fate>=0.4.1,<0.5"),
-                ("blind_fate/__init__.py", '"0.4.2"', '"0.4.3"'),
+                ("blind_fate/__init__.py", f'"{version}"', f'"{version}.post1"'),
                 ("docs/design.md", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),

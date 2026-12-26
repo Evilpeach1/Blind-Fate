@@ -1,8 +1,20 @@
 # Blind Fate
 
-Blind Fate 是单机、单写者的 Python 状态内核。它裁决输入顺序，调用可信模块生成不可变状态、回执与事件，并能从快照和历史逐条核对结果。
+[让 AI 写一个模块](docs/plugins.md) · [试运行报表](docs/plugins.md#试运行报表) · [设计与限制](docs/design.md) · [English](README.md)
 
-[English](README.md) · [设计、限额和恢复](docs/design.md) · [插件规范](docs/plugins.md) · [变更记录](CHANGELOG.md)
+Blind Fate 是给人和 AI 一起维护 Python 项目用的状态内核。换个 AI 接手时，你可以让它单独写一个插件，再用旧记录检查改动有没有影响原来的结果。
+
+比如，给报警程序加张报表。把[模块说明](docs/plugins.md)和[报表示例](examples/report/)交给 AI，让它写一个从 SQLite 读取已提交结果的插件。报表在单独的进程里运行，原来的报警代码可以一行不动。
+
+拿[传感器示例](tests/sensor.py)来说，连续两次超过 100 才报警。第一次读到 101，程序重启，第二次读到 102。报表应该只在第二条显示报警。如果有人把规则改成一次超限就报警，再用同一会话标识打开这份存档，默认重放会发现第一条结果对不上，拒绝继续。
+
+用带 SQLite 的 Python 3.12 或 3.13，在仓库根目录运行[重放演示](tests/replay_demo.py)。无需安装依赖，退出时会自动删除临时数据库。
+
+```sh
+python -B -X utf8 -m tests.replay_demo
+```
+
+如果把 `> 100` 改成 `>= 100` 呢？101 和 102 对两套规则都算超限，重放会通过。演示最后用 100 和 101 再测一次，差异才显现。每份本地存档只允许一个写入者。
 
 ## 从安装到恢复
 
