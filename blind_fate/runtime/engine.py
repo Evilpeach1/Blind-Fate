@@ -58,6 +58,10 @@ from .worker import Worker, unpack_response
 DEFAULT_LIMITS = Limits()
 
 
+def _note_cleanup_error(error: BaseException, cleanup: BaseException) -> None:
+    error.add_note(f"Resource cleanup failed ({type(cleanup).__name__}). Retry close().")
+
+
 def _check_item(item: Sample | Gap) -> None:
     if type(item) is Gap:
         return
@@ -93,6 +97,7 @@ class Runtime(Generic[S, V, E]):
         self._violations: list[LimitViolation] = []
         self._lock = Lock()
         self._closed = False
+        self._store_closed = False
         self._last_error: str | None = None
         self._counts: Counter[str] = Counter()
         self._worker_ns = self._storage_ns = self._slowest = 0
@@ -158,9 +163,7 @@ class Runtime(Generic[S, V, E]):
         return worker
 
     def _replace_worker(self) -> None:
-        previous, self._worker = self._worker, None
-        if previous is not None:
-            previous.close()
+        self._close_worker()
         worker = Worker(self._plugin, self._limits.values)
         self._worker = worker
         checkpoint = self._codec.encode(self._checkpoint)
@@ -198,7 +201,12 @@ class Runtime(Generic[S, V, E]):
     def __exit__(
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
-        self.close()
+        try:
+            self.close()
+        except BaseException as cleanup:
+            if exc is None:
+                raise
+            _note_cleanup_error(exc, cleanup)
 
     @contextmanager
     def _exclusive(self) -> Iterator[None]:
@@ -210,15 +218,24 @@ class Runtime(Generic[S, V, E]):
             self._lock.release()
 
     def _stop(self) -> None:
-        if self._closed:
-            return
         self._closed = True
-        worker, self._worker = self._worker, None
         try:
-            if worker is not None:
-                worker.close()
+            self._close_worker()
         finally:
-            self._store.close()
+            if not self._store_closed:
+                self._store.close()
+                self._store_closed = True
+
+    def _close_worker(self) -> None:
+        if self._worker is not None:
+            self._worker.close()
+            self._worker = None
+
+    def _stop_after_commit_error(self, error: BaseException) -> None:
+        try:
+            self._stop()
+        except BaseException as cleanup:
+            _note_cleanup_error(error, cleanup)
 
     def close(self) -> None:
         with self._exclusive():
@@ -252,8 +269,9 @@ class Runtime(Generic[S, V, E]):
         with self._exclusive():
             return tuple(self._violations)
 
-    def _candidate(self, item: Sample | Gap, previous: Snapshot[S, V]) -> Response[S, V, E]:
-        data = self._active_worker().evaluate(item, self._limits.request_ms)
+    def _decode_candidate(
+        self, item: Sample | Gap, previous: Snapshot[S, V], data: bytes
+    ) -> Response[S, V, E]:
         data, violation = unpack_response(self._codec, data, previous.offset + 1)
         if violation is not None:
             self._violations.append(violation)
@@ -290,8 +308,12 @@ class Runtime(Generic[S, V, E]):
         encoded = []
         total = 0
         tip = self._checkpoint
-        for item in items:
-            response = self._candidate(item, tip)
+        if len(items) > 1:
+            data_rows = self._active_worker().evaluate_many(items, self._limits.request_ms)
+        else:
+            data_rows = iter((self._active_worker().evaluate(items[0], self._limits.request_ms),))
+        for item, data in zip(items, data_rows, strict=True):
+            response = self._decode_candidate(item, tip, data)
             tip = response.snapshot
             body = response.body
             total += len(body)
@@ -348,7 +370,7 @@ class Runtime(Generic[S, V, E]):
                 self._checkpoint = tip
             except BaseException as exc:
                 self._last_error = type(exc).__name__
-                self._stop()
+                self._stop_after_commit_error(exc)
                 raise
             end = perf_counter_ns()
             self._worker_ns += middle - start

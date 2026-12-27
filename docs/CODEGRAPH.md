@@ -234,15 +234,28 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 ## [blind_fate/runtime/deadline.py](../blind_fate/runtime/deadline.py)
 
-一个工作进程配一个监视线程，所有请求共用。在期限内完成才允许提交。
+分别监控工作进程执行与管道交互。在期限内完成才允许提交。
 
 直接依赖 contracts
 
-- [Watchdog](../blind_fate/runtime/deadline.py#L11) · 11
-- [Watchdog.__init__](../blind_fate/runtime/deadline.py#L14) · 14
-- [Watchdog._watch](../blind_fate/runtime/deadline.py#L23) · 23
-- [Watchdog.guard](../blind_fate/runtime/deadline.py#L39) · 39
-- [Watchdog.close](../blind_fate/runtime/deadline.py#L58) · 58
+- [DeadlinePort](../blind_fate/runtime/deadline.py#L12) · 12
+- [DeadlinePort.poll](../blind_fate/runtime/deadline.py#L13) · 13
+- [DeadlinePort.recv_bytes](../blind_fate/runtime/deadline.py#L14) · 14
+- [DeadlinePort.close](../blind_fate/runtime/deadline.py#L15) · 15
+- [ExecutionDeadline](../blind_fate/runtime/deadline.py#L18) · 18
+- [ExecutionDeadline.__init__](../blind_fate/runtime/deadline.py#L21) · 21
+- [ExecutionDeadline._watch](../blind_fate/runtime/deadline.py#L34) · 34
+- [ExecutionDeadline._receive](../blind_fate/runtime/deadline.py#L47) · 47
+- [ExecutionDeadline._available](../blind_fate/runtime/deadline.py#L62) · 62
+- [ExecutionDeadline._timeout](../blind_fate/runtime/deadline.py#L73) · 73
+- [ExecutionDeadline.check](../blind_fate/runtime/deadline.py#L78) · 78
+- [ExecutionDeadline.confirm](../blind_fate/runtime/deadline.py#L84) · 84
+- [ExecutionDeadline.close](../blind_fate/runtime/deadline.py#L93) · 93
+- [Watchdog](../blind_fate/runtime/deadline.py#L99) · 99
+- [Watchdog.__init__](../blind_fate/runtime/deadline.py#L102) · 102
+- [Watchdog._watch](../blind_fate/runtime/deadline.py#L111) · 111
+- [Watchdog.guard](../blind_fate/runtime/deadline.py#L127) · 127
+- [Watchdog.close](../blind_fate/runtime/deadline.py#L146) · 146
 
 ## [blind_fate/runtime/engine.py](../blind_fate/runtime/engine.py)
 
@@ -250,32 +263,35 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 codec、contracts、history、journal、worker
 
-- [_check_item](../blind_fate/runtime/engine.py#L61) · 61
-- [Runtime](../blind_fate/runtime/engine.py#L72) · 72
-- [Runtime.__init__](../blind_fate/runtime/engine.py#L75) · 75
-- [Runtime._boot](../blind_fate/runtime/engine.py#L113) · 113
-- [Runtime._replay_mode](../blind_fate/runtime/engine.py#L143) · 143
-- [Runtime._active_worker](../blind_fate/runtime/engine.py#L154) · 154
-- [Runtime._replace_worker](../blind_fate/runtime/engine.py#L160) · 160
-- [Runtime._base_checkpoint](../blind_fate/runtime/engine.py#L172) · 172
-- [Runtime._validate_checkpoint](../blind_fate/runtime/engine.py#L177) · 177
-- [Runtime._load_checkpoint](../blind_fate/runtime/engine.py#L186) · 186
-- [Runtime.__enter__](../blind_fate/runtime/engine.py#L195) · 195
-- [Runtime.__exit__](../blind_fate/runtime/engine.py#L198) · 198
-- [Runtime._exclusive](../blind_fate/runtime/engine.py#L204) · 204
-- [Runtime._stop](../blind_fate/runtime/engine.py#L212) · 212
-- [Runtime.close](../blind_fate/runtime/engine.py#L223) · 223
-- [Runtime.snapshot](../blind_fate/runtime/engine.py#L227) · 227
-- [Runtime.stats](../blind_fate/runtime/engine.py#L232) · 232
-- [Runtime.limit_violations](../blind_fate/runtime/engine.py#L250) · 250
-- [Runtime._candidate](../blind_fate/runtime/engine.py#L255) · 255
-- [Runtime.accept](../blind_fate/runtime/engine.py#L282) · 282
-- [Runtime._prepare](../blind_fate/runtime/engine.py#L286) · 286
-- [Runtime._check_batch](../blind_fate/runtime/engine.py#L304) · 304
-- [Runtime.accept_many](../blind_fate/runtime/engine.py#L316) · 316
-- [Runtime._commit](../blind_fate/runtime/engine.py#L360) · 360
-- [Runtime.history](../blind_fate/runtime/engine.py#L368) · 368
-- [Runtime._page](../blind_fate/runtime/engine.py#L384) · 384
+- [_note_cleanup_error](../blind_fate/runtime/engine.py#L61) · 61
+- [_check_item](../blind_fate/runtime/engine.py#L65) · 65
+- [Runtime](../blind_fate/runtime/engine.py#L76) · 76
+- [Runtime.__init__](../blind_fate/runtime/engine.py#L79) · 79
+- [Runtime._boot](../blind_fate/runtime/engine.py#L118) · 118
+- [Runtime._replay_mode](../blind_fate/runtime/engine.py#L148) · 148
+- [Runtime._active_worker](../blind_fate/runtime/engine.py#L159) · 159
+- [Runtime._replace_worker](../blind_fate/runtime/engine.py#L165) · 165
+- [Runtime._base_checkpoint](../blind_fate/runtime/engine.py#L175) · 175
+- [Runtime._validate_checkpoint](../blind_fate/runtime/engine.py#L180) · 180
+- [Runtime._load_checkpoint](../blind_fate/runtime/engine.py#L189) · 189
+- [Runtime.__enter__](../blind_fate/runtime/engine.py#L198) · 198
+- [Runtime.__exit__](../blind_fate/runtime/engine.py#L201) · 201
+- [Runtime._exclusive](../blind_fate/runtime/engine.py#L212) · 212
+- [Runtime._stop](../blind_fate/runtime/engine.py#L220) · 220
+- [Runtime._close_worker](../blind_fate/runtime/engine.py#L229) · 229
+- [Runtime._stop_after_commit_error](../blind_fate/runtime/engine.py#L234) · 234
+- [Runtime.close](../blind_fate/runtime/engine.py#L240) · 240
+- [Runtime.snapshot](../blind_fate/runtime/engine.py#L244) · 244
+- [Runtime.stats](../blind_fate/runtime/engine.py#L249) · 249
+- [Runtime.limit_violations](../blind_fate/runtime/engine.py#L267) · 267
+- [Runtime._decode_candidate](../blind_fate/runtime/engine.py#L272) · 272
+- [Runtime.accept](../blind_fate/runtime/engine.py#L300) · 300
+- [Runtime._prepare](../blind_fate/runtime/engine.py#L304) · 304
+- [Runtime._check_batch](../blind_fate/runtime/engine.py#L326) · 326
+- [Runtime.accept_many](../blind_fate/runtime/engine.py#L338) · 338
+- [Runtime._commit](../blind_fate/runtime/engine.py#L382) · 382
+- [Runtime.history](../blind_fate/runtime/engine.py#L390) · 390
+- [Runtime._page](../blind_fate/runtime/engine.py#L406) · 406
 
 ## [blind_fate/runtime/history.py](../blind_fate/runtime/history.py)
 
@@ -302,25 +318,27 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 - [Journal.rows](../blind_fate/runtime/journal.py#L91) · 91
 - [Journal._iter_rows](../blind_fate/runtime/journal.py#L94) · 94
 - [Journal.commit](../blind_fate/runtime/journal.py#L110) · 110
-- [Journal.commit_many](../blind_fate/runtime/journal.py#L113) · 113
-- [Journal._after_append](../blind_fate/runtime/journal.py#L133) · 133
-- [Journal.close](../blind_fate/runtime/journal.py#L136) · 136
-- [CheckpointJournal](../blind_fate/runtime/journal.py#L140) · 140
-- [CheckpointJournal.__init__](../blind_fate/runtime/journal.py#L143) · 143
-- [CheckpointJournal._fold](../blind_fate/runtime/journal.py#L148) · 148
-- [CheckpointJournal.load_checkpoint](../blind_fate/runtime/journal.py#L154) · 154
-- [CheckpointJournal._after_append](../blind_fate/runtime/journal.py#L172) · 172
-- [VerifiedJournal](../blind_fate/runtime/journal.py#L187) · 187
-- [VerifiedJournal.__init__](../blind_fate/runtime/journal.py#L190) · 190
-- [VerifiedJournal.bind](../blind_fate/runtime/journal.py#L198) · 198
-- [VerifiedJournal._absorb](../blind_fate/runtime/journal.py#L203) · 203
-- [VerifiedJournal._seal](../blind_fate/runtime/journal.py#L209) · 209
-- [VerifiedJournal.load_checkpoint](../blind_fate/runtime/journal.py#L212) · 212
-- [VerifiedJournal.rows](../blind_fate/runtime/journal.py#L237) · 237
-- [VerifiedJournal.confirm](../blind_fate/runtime/journal.py#L244) · 244
-- [VerifiedJournal._write](../blind_fate/runtime/journal.py#L259) · 259
-- [VerifiedJournal.commit_many](../blind_fate/runtime/journal.py#L270) · 270
-- [VerifiedJournal._after_append](../blind_fate/runtime/journal.py#L283) · 283
+- [Journal._insert](../blind_fate/runtime/journal.py#L113) · 113
+- [Journal.commit_many](../blind_fate/runtime/journal.py#L118) · 118
+- [Journal._after_append](../blind_fate/runtime/journal.py#L136) · 136
+- [Journal.close](../blind_fate/runtime/journal.py#L139) · 139
+- [CheckpointJournal](../blind_fate/runtime/journal.py#L143) · 143
+- [CheckpointJournal.__init__](../blind_fate/runtime/journal.py#L146) · 146
+- [CheckpointJournal.commit_many](../blind_fate/runtime/journal.py#L151) · 151
+- [CheckpointJournal._fold](../blind_fate/runtime/journal.py#L160) · 160
+- [CheckpointJournal.load_checkpoint](../blind_fate/runtime/journal.py#L166) · 166
+- [CheckpointJournal._after_append](../blind_fate/runtime/journal.py#L184) · 184
+- [VerifiedJournal](../blind_fate/runtime/journal.py#L199) · 199
+- [VerifiedJournal.__init__](../blind_fate/runtime/journal.py#L202) · 202
+- [VerifiedJournal.bind](../blind_fate/runtime/journal.py#L210) · 210
+- [VerifiedJournal._absorb](../blind_fate/runtime/journal.py#L215) · 215
+- [VerifiedJournal._seal](../blind_fate/runtime/journal.py#L221) · 221
+- [VerifiedJournal.load_checkpoint](../blind_fate/runtime/journal.py#L224) · 224
+- [VerifiedJournal.rows](../blind_fate/runtime/journal.py#L249) · 249
+- [VerifiedJournal.confirm](../blind_fate/runtime/journal.py#L256) · 256
+- [VerifiedJournal._write](../blind_fate/runtime/journal.py#L271) · 271
+- [VerifiedJournal.commit_many](../blind_fate/runtime/journal.py#L282) · 282
+- [VerifiedJournal._after_append](../blind_fate/runtime/journal.py#L295) · 295
 
 ## [blind_fate/runtime/latest.py](../blind_fate/runtime/latest.py)
 
@@ -364,31 +382,36 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 codec、contracts、deadline
 
-- [Port](../blind_fate/runtime/worker.py#L31) · 31
-- [Port.fileno](../blind_fate/runtime/worker.py#L32) · 32
-- [Port.recv_bytes](../blind_fate/runtime/worker.py#L33) · 33
-- [Port.send_bytes](../blind_fate/runtime/worker.py#L34) · 34
-- [Port.recv](../blind_fate/runtime/worker.py#L35) · 35
-- [Port.close](../blind_fate/runtime/worker.py#L36) · 36
-- [_WindowsPipe](../blind_fate/runtime/worker.py#L39) · 39
-- [_WindowsPipe.__init__](../blind_fate/runtime/worker.py#L42) · 42
-- [_WindowsPipe.__reduce__](../blind_fate/runtime/worker.py#L45) · 45
-- [_wire_rows](../blind_fate/runtime/worker.py#L52) · 52
-- [_results](../blind_fate/runtime/worker.py#L57) · 57
-- [_ReplayRules](../blind_fate/runtime/worker.py#L64) · 64
-- [_ReplayRules.__init__](../blind_fate/runtime/worker.py#L67) · 67
-- [_start](../blind_fate/runtime/worker.py#L72) · 72
-- [_stop_if_orphaned](../blind_fate/runtime/worker.py#L101) · 101
-- [_evaluate](../blind_fate/runtime/worker.py#L108) · 108
-- [unpack_response](../blind_fate/runtime/worker.py#L122) · 122
-- [_run](../blind_fate/runtime/worker.py#L142) · 142
-- [serve](../blind_fate/runtime/worker.py#L150) · 150
-- [_reply](../blind_fate/runtime/worker.py#L169) · 169
-- [Worker](../blind_fate/runtime/worker.py#L180) · 180
-- [Worker.__init__](../blind_fate/runtime/worker.py#L181) · 181
-- [Worker.boot](../blind_fate/runtime/worker.py#L197) · 197
-- [Worker.evaluate](../blind_fate/runtime/worker.py#L210) · 210
-- [Worker.close](../blind_fate/runtime/worker.py#L215) · 215
+- [Port](../blind_fate/runtime/worker.py#L32) · 32
+- [Port.fileno](../blind_fate/runtime/worker.py#L33) · 33
+- [Port.poll](../blind_fate/runtime/worker.py#L34) · 34
+- [Port.recv_bytes](../blind_fate/runtime/worker.py#L35) · 35
+- [Port.send_bytes](../blind_fate/runtime/worker.py#L36) · 36
+- [Port.recv](../blind_fate/runtime/worker.py#L37) · 37
+- [Port.close](../blind_fate/runtime/worker.py#L38) · 38
+- [_WindowsPipe](../blind_fate/runtime/worker.py#L41) · 41
+- [_WindowsPipe.__init__](../blind_fate/runtime/worker.py#L44) · 44
+- [_WindowsPipe.__reduce__](../blind_fate/runtime/worker.py#L47) · 47
+- [_wire_rows](../blind_fate/runtime/worker.py#L54) · 54
+- [_results](../blind_fate/runtime/worker.py#L59) · 59
+- [_ReplayRules](../blind_fate/runtime/worker.py#L66) · 66
+- [_ReplayRules.__init__](../blind_fate/runtime/worker.py#L69) · 69
+- [_start](../blind_fate/runtime/worker.py#L74) · 74
+- [_stop_if_orphaned](../blind_fate/runtime/worker.py#L103) · 103
+- [unpack_response](../blind_fate/runtime/worker.py#L110) · 110
+- [_run](../blind_fate/runtime/worker.py#L130) · 130
+- [_evaluate_request](../blind_fate/runtime/worker.py#L138) · 138
+- [_evaluate_item](../blind_fate/runtime/worker.py#L150) · 150
+- [serve](../blind_fate/runtime/worker.py#L167) · 167
+- [_reply](../blind_fate/runtime/worker.py#L188) · 188
+- [Worker](../blind_fate/runtime/worker.py#L201) · 201
+- [Worker.__init__](../blind_fate/runtime/worker.py#L202) · 202
+- [Worker._guard](../blind_fate/runtime/worker.py#L230) · 230
+- [Worker.boot](../blind_fate/runtime/worker.py#L239) · 239
+- [Worker.evaluate](../blind_fate/runtime/worker.py#L252) · 252
+- [Worker.evaluate_many](../blind_fate/runtime/worker.py#L259) · 259
+- [Worker.close](../blind_fate/runtime/worker.py#L269) · 269
+- [Worker._stop_process](../blind_fate/runtime/worker.py#L275) · 275
 
 
 # SDK 和插件

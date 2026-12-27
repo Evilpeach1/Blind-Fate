@@ -106,6 +106,15 @@ def check_distribution(path, name, dependencies, design):
         raise ValueError(f"{name}: incompatible design table")
 
 
+def check_license(path, expected):
+    project = tomllib.loads(path.read_text("utf8"))["project"]
+    if project.get("license-files") != ["LICENSE"]:
+        raise ValueError(f"{path}: expected explicit license file")
+    license_path = path.parent / "LICENSE"
+    if not license_path.is_file() or license_path.read_bytes() != expected:
+        raise ValueError(f"{path}: license file differs from project license")
+
+
 def check_packages(root):
     license_path = root / "LICENSE"
     license_text = license_path.read_text("utf8")
@@ -122,6 +131,8 @@ def check_packages(root):
     design = (root / "docs/design.md").read_text("utf8")
     for path, (name, dependencies) in files.items():
         check_distribution(path, name, dependencies, design)
+        if name != "blind-fate-report":
+            check_license(path, license_path.read_bytes())
     lines = (root / "requirements-dev.txt").read_text("utf8").splitlines()
     requirements = [line.split("#")[0].strip() for line in lines if line.split("#")[0].strip()]
     check_ranges(requirements)

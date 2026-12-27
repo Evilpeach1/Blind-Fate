@@ -110,6 +110,11 @@ class Journal:
     def commit(self, previous: int, result: bytes, checkpoint: bytes) -> None:
         self.commit_many(previous, (result,), checkpoint)
 
+    def _insert(self, previous: int, results: tuple[bytes, ...]) -> sqlite3.Cursor:
+        if len(results) == 1:
+            return self._db.execute("INSERT INTO log VALUES(?,?)", (previous + 1, results[0]))
+        return self._db.executemany("INSERT INTO log VALUES(?,?)", enumerate(results, previous + 1))
+
     def commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None:
         try:
             with _transaction(self._db):
@@ -120,9 +125,7 @@ class Journal:
                 )
                 if update.rowcount != 1:
                     raise StaleWriterError("commit_conflict")
-                inserted = self._db.executemany(
-                    "INSERT INTO log VALUES(?,?)", enumerate(results, previous + 1)
-                )
+                inserted = self._insert(previous, results)
                 # A trigger can ignore an insert or change a row without raising a SQLite error.
                 if inserted.rowcount != len(results) or self._db.total_changes - before != 1 + len(results):
                     raise StorageError("unexpected_journal_changes")
@@ -144,6 +147,15 @@ class CheckpointJournal(Journal):
         super().__init__(path, identity)
         self._checkpoint_offset = 0
         self._digest = sha256(identity).digest()
+
+    def commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None:
+        saved = self._checkpoint_offset, self._digest
+        try:
+            super().commit_many(previous, results, checkpoint)
+        except BaseException:
+            # The cache follows the whole transaction, including COMMIT and rollback.
+            self._checkpoint_offset, self._digest = saved
+            raise
 
     def _fold(self, start: int, end: int, digest: bytes) -> bytes:
         with closing(self._iter_rows(start, end)) as rows:

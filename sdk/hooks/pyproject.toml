@@ -8,6 +8,7 @@ version = "1.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = ["pluggy>=1.6,<2"]
 license = "MIT"
+license-files = ["LICENSE"]
 readme = {text = "Pluggy specifications for schema validators and independent readers of committed results.", content-type = "text/markdown"}
 authors = [{name = "Evilpeach1"}]
 classifiers = [

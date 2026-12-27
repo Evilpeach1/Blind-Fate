@@ -2,10 +2,11 @@
 
 import os
 from collections.abc import Iterable, Iterator
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import astuple
 from multiprocessing import context, get_context, parent_process
 from threading import Thread
+from time import perf_counter_ns
 from typing import Any, Protocol
 
 from blind_fate import (
@@ -24,12 +25,13 @@ from blind_fate import (
 from blind_fate.limits import MAX_RECORD_BYTES
 
 from .codec import Codec
-from .contracts import FormatError, Plugin, WorkerLostError, check_commit
-from .deadline import Watchdog
+from .contracts import DeadlineError, FormatError, Plugin, WorkerLostError, check_commit
+from .deadline import ExecutionDeadline, Watchdog
 
 
 class Port(Protocol):
     def fileno(self) -> int: ...
+    def poll(self, timeout: float = 0.0) -> bool: ...
     def recv_bytes(self, maxlength: int | None = None) -> bytes: ...
     def send_bytes(self, buf: bytes) -> None: ...
     def recv(self) -> Any: ...
@@ -105,20 +107,6 @@ def _stop_if_orphaned() -> None:
         os._exit(79)
 
 
-def _evaluate(port: Port, session: Session[Any, Any, Any], codec: Codec) -> None:
-    row = session.accept(port.recv())
-    body = codec.encode(row)
-    head = codec.encode(session.snapshot())
-    prefix = b""
-    violations = session.limit_violations()
-    if violations:
-        detail = codec.encode(astuple(violations[0]))
-        prefix = b"!" + len(detail).to_bytes(4) + detail
-    if len(prefix) + len(body) + len(head) + 4 > MAX_RECORD_BYTES:
-        raise FormatError("oversized_response")
-    port.send_bytes(prefix + len(body).to_bytes(4) + body + head)
-
-
 def unpack_response(codec: Codec, data: bytes, offset: int) -> tuple[bytes, LimitViolation | None]:
     # Normal frames start with a 32-bit length below 64 MiB. Diagnostics never enter the log.
     if not data.startswith(b"!"):
@@ -139,19 +127,48 @@ def unpack_response(codec: Codec, data: bytes, offset: int) -> tuple[bytes, Limi
     return data[end:], LimitViolation(*fields)
 
 
-def _run(port: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
+def _run(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
     codec = Codec(plugin.records)
     with closing(_start(port, plugin, codec, limits)) as session:
         port.send_bytes(codec.encode(session.snapshot()))
         while True:
-            _evaluate(port, session, codec)
+            _evaluate_request(port, control, session, codec, port.recv())
 
 
-def serve(port: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
+def _evaluate_request(
+    port: Port, control: Port, session: Session[Any, Any, Any], codec: Codec, request: Any
+) -> None:
+    ms, items = request
+    for item in items:
+        end = perf_counter_ns() + ms * 1_000_000
+        control.send_bytes(end.to_bytes(8))
+        response = _evaluate_item(session, codec, item, end)
+        control.send_bytes(b"")
+        port.send_bytes(response)
+
+
+def _evaluate_item(session: Session[Any, Any, Any], codec: Codec, item: Any, end: int) -> bytes:
+    row = session.accept(item)
+    body = codec.encode(row)
+    head = codec.encode(session.snapshot())
+    prefix = b""
+    violations = session.limit_violations()
+    if violations:
+        detail = codec.encode(astuple(violations[0]))
+        prefix = b"!" + len(detail).to_bytes(4) + detail
+    if len(prefix) + len(body) + len(head) + 4 > MAX_RECORD_BYTES:
+        raise FormatError("oversized_response")
+    response = prefix + len(body).to_bytes(4) + body + head
+    if perf_counter_ns() >= end:
+        raise DeadlineError("worker_deadline")
+    return response
+
+
+def serve(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
     Thread(target=_stop_if_orphaned, daemon=True).start()
-    with closing(port), suppress(EOFError, OSError):
+    with closing(control), closing(port), suppress(EOFError, OSError):
         try:
-            _run(port, plugin, limits)
+            _run(port, control, plugin, limits)
         except (EOFError, OSError):
             return
         except ValueLimitError as exc:
@@ -162,12 +179,16 @@ def serve(port: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> Non
             port.send_bytes(b"!format" + detail)
         except FormatError:
             port.send_bytes(b"!format")
+        except DeadlineError:
+            port.send_bytes(b"!deadline")
         except Exception:
             port.send_bytes(b"!plugin")
 
 
 def _reply(port: Port) -> bytes:
     data = port.recv_bytes(MAX_RECORD_BYTES)
+    if data == b"!deadline":
+        raise DeadlineError("worker_deadline")
     if data.startswith(b"!format"):
         raise FormatError(("incompatible_data " + data[7:].decode("utf8")).rstrip())
     if data.startswith(b"!limit"):
@@ -179,25 +200,46 @@ def _reply(port: Port) -> bytes:
 
 class Worker:
     def __init__(self, plugin: Plugin[Any, Any, Any], limits: ValueLimits):
+        self._process_closed = False
         ctx = get_context("spawn")
-        self._port, remote = ctx.Pipe()
-        endpoint = _WindowsPipe(remote) if os.name == "nt" else remote
-        self._process = ctx.Process(target=serve, args=(endpoint, plugin, limits), daemon=True)
-        try:
-            self._process.start()
-        except Exception:
-            self._port.close()
-            raise WorkerLostError("spawn_failed") from None
-        finally:
+        with ExitStack() as cleanup:
+            self._port, remote = ctx.Pipe()
+            cleanup.callback(self._port.close)
+            cleanup.callback(remote.close)
+            control, sender = ctx.Pipe(duplex=False)
+            cleanup.callback(control.close)
+            cleanup.callback(sender.close)
+            endpoint = _WindowsPipe(remote) if os.name == "nt" else remote
+            signals = _WindowsPipe(sender) if os.name == "nt" else sender
+            self._process = ctx.Process(target=serve, args=(endpoint, signals, plugin, limits), daemon=True)
+            try:
+                self._process.start()
+            except Exception:
+                self._process.close()
+                raise WorkerLostError("spawn_failed") from None
+            cleanup.callback(self._stop_process)
             remote.close()
-        self.pid = self._process.pid or 0
+            sender.close()
+            self.pid = self._process.pid or 0
+            self._monitor = Watchdog(self._process.kill)
+            cleanup.callback(self._monitor.close)
+            self._execution = ExecutionDeadline(control, self._process.kill)
+            cleanup.pop_all()
 
-        self._monitor = Watchdog(self._process.kill)
+    @contextmanager
+    def _guard(self, ms: int) -> Iterator[None]:
+        try:
+            with self._monitor.guard(ms):
+                yield
+        except WorkerLostError:
+            self._execution.check()
+            raise
+        self._execution.check()
 
     def boot(
         self, checkpoint: bytes | None, rows: Iterable[bytes], ms: int, base: bytes | None = None
     ) -> bytes:
-        with self._monitor.guard(ms):
+        with self._guard(ms):
             self._port.send_bytes(checkpoint or b"")
             if checkpoint is None:
                 return _reply(self._port)
@@ -208,13 +250,31 @@ class Worker:
             return _reply(self._port)
 
     def evaluate(self, item: Sample | Gap, ms: int) -> bytes:
-        with self._monitor.guard(ms):
-            self._port.send(item)
-            return _reply(self._port)
+        with self._guard(ms):
+            self._port.send((ms, (item,)))
+            reply = _reply(self._port)
+            self._execution.confirm()
+            return reply
+
+    def evaluate_many(self, items: tuple[Sample | Gap, ...], ms: int) -> Iterator[bytes]:
+        """Send once and consume bounded replies in order, validating before reading more."""
+        with self._guard(ms):
+            self._port.send((ms, items))
+        for _ in items:
+            with self._guard(ms):
+                reply = _reply(self._port)
+                self._execution.confirm()
+            yield reply
 
     def close(self) -> None:
         self._monitor.close()
+        self._execution.close()
         self._port.close()
+        self._stop_process()
+
+    def _stop_process(self) -> None:
+        if self._process_closed:
+            return
         self._process.join(0.3)
         if self._process.is_alive():
             self._process.kill()
@@ -222,3 +282,4 @@ class Worker:
         if self._process.is_alive():
             raise WorkerLostError("worker_exit_failed")
         self._process.close()
+        self._process_closed = True

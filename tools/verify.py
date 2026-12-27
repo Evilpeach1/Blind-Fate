@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +61,11 @@ def check_coverage(output):
     return core and runtime
 
 
+def has_unittest_summary(text):
+    summaries = re.findall(r"Ran ([0-9]+) tests? in [^\r\n]+", text)
+    return bool(summaries) and any(int(count) > 0 for count in summaries)
+
+
 def check(label, cmd, env):
     try:
         timeout = 600 if label in ("Wheel compatibility", "Tests", "Mutation tests") else 240
@@ -68,9 +74,25 @@ def check(label, cmd, env):
         print(label, error, flush=True)
         return False
     text = (run.stdout + run.stderr).decode("utf8", "replace")
-    if run.returncode or any(
-        x in text for x in ("Traceback (most recent call last)", "skipped=", "Ran 0 tests")
-    ):
+    damaged_coverage = label == "Worker coverage" and any(
+        marker in text.casefold()
+        for marker in (
+            "couldn't use data file",
+            "couldn't combine data file",
+            "file is not a database",
+            "database disk image is malformed",
+        )
+    )
+    incomplete_tests = label == "Tests" and not has_unittest_summary(text)
+    failure_markers = (
+        ()
+        if label == "Tests"
+        else (
+            "Traceback (most recent call last)",
+            "skipped=",
+        )
+    )
+    if run.returncode or any(x in text for x in failure_markers) or damaged_coverage or incomplete_tests:
         print(label, "FAILED", run.returncode, text, flush=True)
         return False
     if label == "Coverage":

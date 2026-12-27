@@ -9,7 +9,11 @@
 
 实现外部模块时，只依赖 blind-fate-sdk>=2,<3，契约或事件插件只依赖 blind-fate-hooks>=1.1,<2。禁止依赖 blind-fate、blind-fate-bridge、内核私有模块或测试辅助代码。严格使用规范冻结的入口组、公开类型、字段名和函数签名，不发明别名、旧字段或兼容层。
 
-decoder、ruleset 和 contract 工厂必须是顶层同步无参函数。禁止读取时钟、随机数、环境变量、文件、网络或设备，禁止可变全局状态、线程、协程、生成器和导入副作用。decoder 对缺测、明确非法和真实故障分别使用 Reading(None, notes)、RejectError 和原样异常。ruleset 必须确定性运行，处理 previous 为 None，返回 Update，保持状态类型不变，events 和 notes 使用 tuple。contract 必须是顶层纯函数并返回严格 bool。禁止 wrapper、hookwrapper、tryfirst、trylast、specname。
+decoder、ruleset 工厂必须是顶层同步无参函数。contract 入口加载实现 get_contract(schema) 钩子的模块或对象，钩子返回 Contract。计算工厂、解码器、规则以及契约解析和校验代码必须保持确定性，禁止读取时钟、随机数、环境变量、文件、网络或设备，禁止可变全局状态、线程、协程和生成器。decoder 对缺测、明确非法和真实故障分别使用 Reading(None, notes)、RejectError 和原样异常。ruleset 必须确定性运行，处理 previous 为 None，返回 Update，保持状态类型不变，events 和 notes 使用 tuple。Contract.accepts(value) 必须是顶层同步纯函数并返回严格 bool。
+
+计算模块和契约校验器不得使用 Pluggy 包装或排序语义。get_contract 钩子禁止 wrapper、hookwrapper、tryfirst、trylast 和 specname。事件读取插件允许 wrapper、hookwrapper、tryfirst 和 trylast，禁止 specname。普通事件回调必须同步，包装器遵循 Pluggy 的单次 yield 协议，不受计算路径的生成器禁令约束。
+
+事件消费者可以在显式调用期间执行文件、网络或设备操作，并自行管理进度、幂等与恢复，不能参与内核状态转换或写回内核存档。所有组件不得在导入时连接外部系统、执行外部动作或启动后台任务。直接调用 events.load 或 manager.hook 会在当前进程执行插件代码，需要进程隔离时使用独立读取命令。
 
 自定义记录必须使用 dataclass(frozen=True, slots=True)，直接继承 object，字段全部参与初始化。禁止 bytes、float、dict、list、set、路径、句柄和自定义相等方法。记录类名、字段名和顺序属于持久化接口，结构变化必须新建 schema 和记录类型，不能修改旧 schema 或自动迁移。事件插件只能读取已提交 Result，不能影响写入者。
 
@@ -185,7 +189,7 @@ def ruleset():
 
 可用值为 `None`、严格 bool、绝对值最多 128 位的整数、最多 1024 个字符的有效 Unicode 字符串、有限 Decimal（系数最多 64 位且调整指数绝对值最多 128）、元组及注册记录。记录必须是 `@dataclass(frozen=True, slots=True)`，直接继承 object，字段都参与初始化，不能自定义相等方法。将类型放入 `records`，解码与规则合并后同一类名只能指向同一类型。不要使用标量子类、浮点数、字节串、可变容器、路径或函数。映射可表示为有序键值对元组，小数也可用定点整数。
 
-记录类名、字段名和顺序保存在结果中，是当前 schema 的持久化接口。发布后不要在原 schema 内重命名或重排。结构确需变化时，新增 schema 和新记录类名，并继续提供旧 schema 的实现供旧流读取。应用通过新的显式流身份承接新结构，不自动迁移或猜测旧字段。升级后的发行包可同时包含新旧入口，既有应用只需安装该包，旧流继续选择旧 schema，新流选择新 schema。若要打开旧流却卸载了旧入口，内核会在打开库前报告缺失模块。
+记录类名、字段名和顺序保存在结果中，是当前 schema 的持久化接口。发布后不要在原 schema 内重命名或重排。结构确需变化时，新增 schema 和新记录类名，并继续提供旧 schema 的实现供旧流读取。应用通过新的显式流身份承接新结构，不自动迁移或猜测旧字段。升级后的发行包可同时包含新旧入口，宿主负责保存并显式选择各流对应的 decoder/rules 入口名称，其工厂返回对应 schema。若宿主显式选择的旧入口已卸载，桥接层 connect 会在创建 Runtime 前报告缺失模块。connect 不根据旧库存档自动选择入口。旧库与所选配置的兼容性由存储层在打开时校验。
 
 解码值每条默认最多 65,536 个节点。初始状态、新状态、整组事件各默认 4,096 个节点，新状态和整组事件合计默认最多 4,096 个。根深度为 0，默认最深 16。每个根和每次重复引用均计数，空事件元组占一个节点。应用宿主通过 [ValueLimits](design.md#limits) 分别调整六项预算，用 `limit_violations()` 查看实际用量、限制和路径。插件应在说明里给出所需预算，保持 SDK 接口不变。注解不会替代字段校验，整数须用 `type(value) is int` 排除布尔值。超限或非法转换不改变旧状态。
 
@@ -197,7 +201,7 @@ def ruleset():
 
 安装[组合示例](../examples/report/)后，在仓库根目录运行 `python -B -m unittest discover -s examples/report/tests`。完整安装与回退检查使用 `python -B -X utf8 -m tools.compat_check`。外部模块作者需在自己的项目中覆盖下列场景。
 
-1. 在只装 SDK 的环境导入计算模块并调用工厂。在只装 hooks 的环境导入契约和事件实现。
+1. 在仅安装发行包声明依赖的干净环境中导入各入口，并调用计算工厂。仅依赖 SDK 的独立计算包，以及仅依赖 hooks 的独立契约或事件包，应分别验证对应最小依赖环境。组合包允许同时安装 SDK 与 hooks，不要求其共享模块在缺少已声明依赖时可导入。
 2. 分别测试缺测、明确拒绝、真实故障，核对解码结果和异常类型。
 3. 两个独立进程处理相同输入，比较编码字节。
 4. 接收、重开、全量核对、追加、再重开。比较回执、事件、快照。

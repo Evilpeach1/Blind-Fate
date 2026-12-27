@@ -348,7 +348,10 @@ class Host(TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "state.db"
             current_plugin = Plugin(CONFIG, die_at_thirteen, SlowReplay())
-            limits = Limits(startup_ms=1500, request_ms=5000)
+            # Full replay intentionally sleeps 200 ms per row. Keep the startup
+            # budget above the deterministic 12-row replay on both supported
+            # Python versions, while the request budget still bounds live work.
+            limits = Limits(startup_ms=5000, request_ms=5000)
             with Runtime(current_plugin, path, limits=limits) as host:
                 first = tuple(host.accept(sample(n)) for n in range(1, 13))
                 old_pid = host.stats().worker_pid

@@ -8,6 +8,7 @@ version = "2.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = ["blind-fate-sdk>=2,<3","blind-fate>=0.4.3,<0.5","blind-fate-hooks>=1.1,<2","pluggy>=1.6,<2"]
 license = "MIT"
+license-files = ["LICENSE"]
 readme = {text = "Discover and validate installed providers, connect v2 modules, and run independent readers of committed results.", content-type = "text/markdown"}
 authors = [{name = "Evilpeach1"}]
 classifiers = [

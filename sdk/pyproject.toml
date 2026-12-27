@@ -8,6 +8,7 @@ version = "2.0.0"
 requires-python = ">=3.12,<3.14"
 dependencies = []
 license = "MIT"
+license-files = ["LICENSE"]
 readme = {text = "Public v2 data contracts for independent synchronous decoders and rules. This package has no third-party dependencies.", content-type = "text/markdown"}
 authors = [{name = "Evilpeach1"}]
 classifiers = [

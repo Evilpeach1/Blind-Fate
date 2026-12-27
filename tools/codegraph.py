@@ -41,6 +41,10 @@ FORBID = {
 }
 
 ROOT_FILES = {
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "RELEASING.md",
+    "SECURITY.md",
     "README.md",
     "README.zh-CN.md",
     "LICENSE",
@@ -48,7 +52,7 @@ ROOT_FILES = {
     "requirements-dev.txt",
     "pyproject.toml",
 }
-DOCS = {"docs/design.md", "docs/plugins.md", "docs/CODEGRAPH.md"}
+DOCS = {"docs/design.md", "docs/plugins.md", "docs/CODEGRAPH.md", "docs/module-development.md"}
 DIRECTORIES = {
     ".github",
     ".github/workflows",
@@ -97,6 +101,37 @@ RETIRED = re.compile(
     RETIRED_WORD_PATTERN + "|" + RETIRED_TOKEN_PATTERN,
     re.IGNORECASE,
 )
+ERROR_CONSTRUCTORS = frozenset(
+    {
+        "BusyError",
+        "ClosedError",
+        "DeadlineError",
+        "DivergedError",
+        "FormatError",
+        "HostError",
+        "InvalidError",
+        "ModuleError",
+        "StaleWriterError",
+        "StorageError",
+        "WorkerLostError",
+    }
+)
+ERROR_CLASSIFICATION = {
+    "BusyError": ("RuntimeError",),
+    "ClosedError": ("RuntimeError",),
+    "DeadlineError": ("WorkerLostError",),
+    "DivergedError": ("InvalidError",),
+    "FormatError": ("HostError",),
+    "HostError": ("RuntimeError",),
+    "InvalidError": ("ValueError",),
+    "ModuleError": ("ValueError",),
+    "RejectError": ("ValueError",),
+    "StaleWriterError": ("StorageError",),
+    "StorageError": ("HostError",),
+    "UnavailableError": ("RuntimeError",),
+    "ValueLimitError": ("InvalidError",),
+    "WorkerLostError": ("HostError",),
+}
 OVERCLAIMS = re.compile(
     r"(?i)\b(?:distribut[e]d|cluste[r]s?)\b|高吞吐[流]处理|替代\s*(?:kafka|flink)|百万级[吞]吐"
 )
@@ -109,7 +144,7 @@ def allowed_path(name):
         return True
     if re.fullmatch(r"examples/report/(pyproject\.toml|blind_fate_report\.py|tests/[^/]+\.py)", name):
         return True
-    if re.fullmatch(r"sdk/(?:hooks/|bridge/)?pyproject\.toml", name):
+    if re.fullmatch(r"sdk/(?:hooks/|bridge/)?(?:pyproject\.toml|LICENSE)", name):
         return True
     if re.fullmatch(r"blind_fate/(?:runtime/)?(?:[^/]+\.py|py\.typed)", name):
         return True
@@ -130,49 +165,109 @@ def check_file(path, text):
 
 
 def error_codes(root):
-    constructors = {
-        "BusyError",
-        "ClosedError",
-        "DeadlineError",
-        "DivergedError",
-        "FormatError",
-        "HostError",
-        "InvalidError",
-        "ModuleError",
-        "StaleWriterError",
-        "StorageError",
-        "WorkerLostError",
-    }
     folders = (root / "blind_fate", root / "sdk/bridge/blind_fate_bridge")
     paths = [path for folder in folders for path in folder.rglob("*.py")]
+    return {code for path in paths for code in _error_codes_in_tree(ast.parse(path.read_text("utf8")))}
+
+
+def _error_codes_in_tree(tree):
     codes = set()
-    for path in paths:
-        tree = ast.parse(path.read_text("utf8"))
-        for node in ast.walk(tree):
-            name = (
-                node.func.id
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                else node.func.attr
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                else ""
-            )
-            if (
-                isinstance(node, ast.Call)
-                and name in constructors
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-            ):
-                codes.add(node.args[0].value)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        name = (
+            node.func.id
+            if isinstance(node.func, ast.Name)
+            else node.func.attr
+            if isinstance(node.func, ast.Attribute)
+            else ""
+        )
+        if name in ERROR_CONSTRUCTORS:
+            code = _literal_error_code(node.args[0])
+            if code:
+                codes.add(code)
     return codes
+
+
+def _literal_error_code(value):
+    text, _ = _error_code_prefix(value)
+    tokens = text.split(maxsplit=1)
+    return tokens[0] if tokens else None
+
+
+def _error_code_prefix(value):
+    """Return a static string prefix and whether it covers the whole expression."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value.value, True
+    if isinstance(value, ast.JoinedStr):
+        parts = []
+        for part in value.values:
+            if not isinstance(part, ast.Constant) or not isinstance(part.value, str):
+                return "".join(parts), False
+            parts.append(part.value)
+        return "".join(parts), True
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        left, complete = _error_code_prefix(value.left)
+        if not complete:
+            return left, False
+        right, complete = _error_code_prefix(value.right)
+        return left + right, complete
+    if (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr == "rstrip"
+        and not value.args
+        and not value.keywords
+    ):
+        text, complete = _error_code_prefix(value.func.value)
+        return (text.rstrip() if complete else text), complete
+    return "", False
 
 
 def check_error_docs(root, document=None):
     path = document or root / "docs/design.md"
     text = path.read_text("utf8")
-    missing = sorted(code for code in error_codes(root) if code not in text)
+    missing = sorted(code for code in error_codes(root) if not _documented_error_code(code, text))
     if missing:
         raise ValueError(f"undocumented error codes: {missing}")
+
+
+def _documented_error_code(code, text):
+    suffix = r"(?:[a-z0-9][a-z0-9._-]*|<[^>]+>)" if code.endswith("_") else ""
+    return (
+        re.search(
+            rf"(?<![a-z0-9._-]){re.escape(code)}{suffix}(?![a-z0-9._-])",
+            text,
+        )
+        is not None
+    )
+
+
+def error_classification(root):
+    classes = {}
+    for folder in (root / "blind_fate", root / "sdk"):
+        for path in sorted(folder.rglob("*.py")):
+            tree = ast.parse(path.read_text("utf8"))
+            for node in tree.body:
+                if not isinstance(node, ast.ClassDef) or not node.name.endswith("Error"):
+                    continue
+                if node.name.startswith("_"):
+                    continue
+                if node.name in classes:
+                    raise ValueError(f"{path}:{node.lineno}: duplicate error class {node.name}")
+                classes[node.name] = tuple(ast.unparse(base) for base in node.bases)
+    return classes
+
+
+def check_error_classification(root):
+    actual = error_classification(root)
+    if actual != ERROR_CLASSIFICATION:
+        raise ValueError(f"error classification drift: expected {ERROR_CLASSIFICATION}, got {actual}")
+
+
+def check_error_catalog(root, document=None):
+    check_error_docs(root, document)
+    check_error_classification(root)
 
 
 def exception_names(root):
@@ -205,8 +300,16 @@ def check_exception_names(root):
 def check_repository(root):
     files = set()
     for directory, folders, names in root.walk():
-        if directory == root and ".git" in folders:
-            folders.remove(".git")
+        for ignored in (
+            ".git",
+            ".hypothesis",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".mypy_cache",
+            "__pycache__",
+        ):
+            if ignored in folders:
+                folders.remove(ignored)
         if directory != root and directory.relative_to(root).as_posix() not in DIRECTORIES:
             raise ValueError(f"unexpected directory: {directory.relative_to(root)}")
         for name in names:
@@ -222,7 +325,7 @@ def check_repository(root):
     if missing or not any(name.startswith(".github/workflows/") for name in files):
         raise ValueError(f"missing project files or workflow: {sorted(missing)}")
     check_exception_names(root)
-    check_error_docs(root)
+    check_error_catalog(root)
 
 
 def dependencies(module, tree):

@@ -28,7 +28,7 @@ BASE = {
 }
 EXTRA = {
     "codec": {"json", "decimal", "blind_fate.validation", "types"},
-    "worker": {"multiprocessing", "os", "threading"},
+    "worker": {"multiprocessing", "os", "threading", "time"},
     "deadline": {"threading", "time"},
     "latest": {"threading", "time"},
     "journal": {"sqlite3", "hashlib", "blind_fate.values"},

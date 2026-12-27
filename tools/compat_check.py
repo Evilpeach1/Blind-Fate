@@ -1,14 +1,32 @@
-"""Offline installation and replay checks. All builds, environments and databases are temporary."""
+"""Offline release checks with temporary builds, environments and databases.
 
+Metadata checks cover this repository's frozen version-range declarations.
+Normalization covers names/extras, specifier order/spacing and marker quoting.
+General PEP 508/440 parsing and semantic equivalence are outside this scope.
+Artifact checks target the four formal pure-Python distributions with Metadata
+2.4, Wheel 1.0 and a single py3-none-any tag, without wheel build tags.
+"""
+
+import ast
+import base64
+import configparser
+import csv
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tokenize
 import tomllib
 import venv
+from email.parser import BytesParser
 from importlib.metadata import distribution
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "examples" / "report"
@@ -62,6 +80,338 @@ def wheel(folder, wheels, *sources):
     )
 
 
+def license_files(source, project):
+    """Resolve each declared pattern within the package's own source tree."""
+    patterns = project.get("license-files", [])
+    if not patterns:
+        raise AssertionError(f"no license-files declared for {project['name']}")
+    licenses = {}
+    for pattern in patterns:
+        matches = [path for path in source.glob(pattern) if path.is_file()]
+        if not matches:
+            raise AssertionError(f"unmatched license pattern for {project['name']}: {pattern}")
+        for path in matches:
+            path.resolve().relative_to(source.resolve())
+            content = path.read_bytes()
+            if not content.strip():
+                raise AssertionError(f"empty license file: {path}")
+            licenses[path.relative_to(source).as_posix()] = content
+    return licenses
+
+
+def single_metadata_field(metadata, field, artifact):
+    values = metadata.get_all(field, [])
+    if len(values) != 1 or not values[0].strip():
+        raise AssertionError(f"expected one nonempty {field} in {artifact}")
+    return values[0].strip()
+
+
+def license_metadata(content, project, licenses, artifact):
+    metadata = BytesParser().parsebytes(content)
+    if metadata.get_all("Metadata-Version", []) != ["2.4"]:
+        raise AssertionError(f"unsupported or duplicate Metadata-Version in {artifact}")
+    for field in (
+        "Summary",
+        "Description",
+        "Description-Content-Type",
+        "Keywords",
+        "Home-page",
+        "Download-URL",
+        "Author",
+        "Author-email",
+        "Maintainer",
+        "Maintainer-email",
+        "License",
+    ):
+        if len(metadata.get_all(field, [])) > 1:
+            raise AssertionError(f"duplicate {field} in {artifact}")
+    if (
+        normalized_name(single_metadata_field(metadata, "Name", artifact)),
+        single_metadata_field(metadata, "Version", artifact),
+    ) != (
+        normalized_name(project["name"]),
+        project["version"],
+    ):
+        raise AssertionError(f"incorrect package identity in {artifact}")
+    if metadata.get_all("License-Expression", []) != [project["license"]]:
+        raise AssertionError(f"incorrect license expression in {artifact}")
+    if sorted(metadata.get_all("License-File", [])) != sorted(licenses):
+        raise AssertionError(f"incorrect license file metadata in {artifact}")
+    python = metadata.get_all("Requires-Python", [])
+    if len(python) != 1 or specifiers(python[0]) != specifiers(project["requires-python"]):
+        raise AssertionError(f"incorrect Requires-Python in {artifact}")
+    declared = sorted(requirement(value) for value in project.get("dependencies", []))
+    actual = sorted(requirement(value) for value in metadata.get_all("Requires-Dist", []))
+    if actual != declared:
+        raise AssertionError(f"incorrect Requires-Dist in {artifact}")
+
+
+def normalized_name(value):
+    return re.sub(r"[-_.]+", "-", value).lower()
+
+
+def specifiers(value):
+    value = value.strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    result = set()
+    for clause in value.split(",") if value else ():
+        match = re.fullmatch(r"\s*(===|~=|==|!=|<=|>=|<|>)\s*([^\s,()]+)\s*", clause)
+        if match is None:
+            raise AssertionError(f"invalid version specifier: {clause}")
+        result.add((match[1], match[2].lower()))
+    return tuple(sorted(result))
+
+
+def requirement(value):
+    """Normalize names, specifier order and marker quotes without evaluating markers."""
+    dependency, _, marker = value.partition(";")
+    match = re.fullmatch(r"\s*([\w.-]+)\s*(?:\[([\w.,\s-]+)\])?\s*(.*?)\s*", dependency)
+    if match is None:
+        raise AssertionError(f"invalid Requires-Dist: {value}")
+    extras = tuple(
+        sorted({normalized_name(extra.strip()) for extra in (match[2] or "").split(",") if extra.strip()})
+    )
+    tokens = tokenize.generate_tokens(StringIO(marker.strip()).readline)
+    ignored = (tokenize.ENDMARKER, tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT)
+    normalized_marker = tuple(
+        (token.type, ast.literal_eval(token.string) if token.type == tokenize.STRING else token.string)
+        for token in tokens
+        if token.type not in ignored
+    )
+    return normalized_name(match[1]), extras, specifiers(match[3]), normalized_marker
+
+
+def package_contents(source, config):
+    """Capture direct modules and type markers from each explicitly declared package."""
+    contents = {}
+    for package in config["tool"]["setuptools"]["packages"]:
+        folder = source / package.replace(".", "/")
+        if not folder.is_dir():
+            raise AssertionError(f"missing source package: {package}")
+        for path in folder.iterdir():
+            if path.is_file() and (path.suffix == ".py" or path.name == "py.typed"):
+                contents[path.relative_to(source).as_posix()] = path.read_bytes()
+    return contents
+
+
+def check_package_contents(contents, expected, artifact):
+    actual = {name: content for name, content in contents.items() if name.endswith((".py", "/py.typed"))}
+    if actual != expected:
+        raise AssertionError(f"wheel Python members differ from source in {artifact}")
+
+
+def check_wheel_metadata(content, project, artifact):
+    """Check the current pure-Python releases with a single tag and no build tag."""
+    metadata = BytesParser().parsebytes(content)
+    expected = {"Wheel-Version": "1.0", "Root-Is-Purelib": "true", "Tag": "py3-none-any"}
+    for field, value in expected.items():
+        actual = single_metadata_field(metadata, field, artifact)
+        if (actual.lower() if field == "Root-Is-Purelib" else actual) != value:
+            raise AssertionError(f"incorrect {field} in {artifact}")
+    if metadata.get_all("Build", []) or len(metadata.get_all("Generator", [])) > 1:
+        raise AssertionError(f"unsupported Build or duplicate Generator in {artifact}")
+    name = project["name"].replace("-", "_")
+    if artifact != f"{name}-{project['version']}-py3-none-any.whl":
+        raise AssertionError(f"wheel filename differs from identity or Tag in {artifact}")
+
+
+def check_wheel_members(contents, packages, licenses, info, artifact):
+    """Limit members to source modules, typing markers and known release metadata.
+
+    Future resources must extend the source inventory using explicit package-data
+    declarations, compare source bytes on both build paths, and add focused tests
+    before extending this allowed set. Do not allow arbitrary suffixes or folders.
+    """
+    allowed = set(packages) | {f"{info}/licenses/{name}" for name in licenses}
+    allowed.update(
+        f"{info}/{name}"
+        for name in (
+            "METADATA",
+            "WHEEL",
+            "RECORD",
+            "top_level.txt",
+            "entry_points.txt",
+            "RECORD.jws",
+            "RECORD.p7s",
+        )
+    )
+    unexpected = contents.keys() - allowed
+    if unexpected:
+        raise AssertionError(f"unexpected wheel members in {artifact}: {sorted(unexpected)}")
+
+
+def entry_point(value):
+    match = re.fullmatch(r"\s*([\w.]+)\s*(?::\s*([\w.]+))?\s*(?:\[\s*([\w.,\s-]+)\s*\])?\s*", value)
+    if match is None:
+        raise AssertionError(f"invalid entry point: {value}")
+    extras = tuple(
+        sorted({normalized_name(extra.strip()) for extra in (match[3] or "").split(",") if extra.strip()})
+    )
+    return match[1], match[2], extras
+
+
+def check_entry_points(content, project, artifact):
+    groups = dict(project.get("entry-points", {}))
+    for key, group in (("scripts", "console_scripts"), ("gui-scripts", "gui_scripts")):
+        if project.get(key):
+            groups[group] = project[key]
+    expected = {
+        group: {name: entry_point(value) for name, value in entries.items()}
+        for group, entries in groups.items()
+    }
+    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    parser.optionxform = str
+    try:
+        parser.read_string(content.decode("utf8"))
+    except (configparser.Error, UnicodeError) as error:
+        raise AssertionError(f"invalid entry point metadata in {artifact}") from error
+    actual = {
+        group: {name: entry_point(value) for name, value in parser[group].items()}
+        for group in parser.sections()
+    }
+    if parser.defaults() or actual != expected:
+        raise AssertionError(f"incorrect entry point mapping in {artifact}")
+
+
+def check_record_hash(content, digest, size, name):
+    algorithm, separator, encoded = digest.partition("=")
+    try:
+        calculated = hashlib.new(algorithm, content)
+    except ValueError as error:
+        raise AssertionError(f"unsupported RECORD hash for {name}") from error
+    if not separator or calculated.digest_size < 32:
+        raise AssertionError(f"invalid RECORD hash algorithm for {name}")
+    expected = base64.urlsafe_b64encode(calculated.digest()).rstrip(b"=").decode("ascii")
+    if encoded != expected:
+        raise AssertionError(f"incorrect RECORD hash for {name}")
+    if not re.fullmatch(r"[0-9]+", size) or int(size) != len(content):
+        raise AssertionError(f"incorrect RECORD size for {name}")
+
+
+def check_record(contents, info):
+    record = f"{info}/RECORD"
+    signatures = {f"{record}.jws", f"{record}.p7s"}
+    rows = list(csv.reader(StringIO(contents[record].decode("utf8")), strict=True))
+    if any(len(row) != 3 for row in rows):
+        raise AssertionError("RECORD rows must contain three fields")
+    names = [row[0] for row in rows]
+    if len(names) != len(set(names)) or set(names) != contents.keys() - signatures:
+        raise AssertionError("RECORD must list each wheel file exactly once, excluding signatures")
+    for name, digest, size in rows:
+        if name == record:
+            if digest or size:
+                raise AssertionError("RECORD must leave its own hash and size empty")
+        else:
+            check_record_hash(contents[name], digest, size, name)
+    return sorted(rows)
+
+
+def sdist_licenses(path, project, licenses):
+    """Read required members without extracting the archive to the filesystem."""
+    prefix = path.name.removesuffix(".tar.gz")
+    required = {f"{prefix}/{name}": content for name, content in licenses.items()}
+    metadata_path = f"{prefix}/PKG-INFO"
+    with tarfile.open(path, "r:gz") as archive:
+        members = archive.getmembers()
+        names = [member.name for member in members]
+        if len(names) != len(set(names)):
+            raise AssertionError(f"duplicate sdist members in {path.name}")
+        contents = {}
+        for name in (*required, metadata_path):
+            member = archive.getmember(name)
+            if not member.isfile():
+                raise AssertionError(f"non-file sdist member in {path.name}: {name}")
+            with archive.extractfile(member) as archive_file:
+                contents[name] = archive_file.read()
+    license_metadata(contents[metadata_path], project, licenses, path.name)
+    if any(contents[name] != content for name, content in required.items()):
+        raise AssertionError(f"sdist license content differs from source in {path.name}")
+
+
+def sdist(folder, source, project):
+    name = project["name"].replace("-", "_")
+    output = folder / "sdists" / name
+    output.mkdir(parents=True)
+    run(
+        source,
+        PYTHON,
+        "-c",
+        "import sys\nfrom setuptools.build_meta import build_sdist\nbuild_sdist(sys.argv[1])",
+        output,
+    )
+    expected = output / f"{name}-{project['version']}.tar.gz"
+    if list(output.iterdir()) != [expected]:
+        raise AssertionError(f"unexpected sdist artifacts for {project['name']}")
+    return expected
+
+
+def wheel_contents(path, config, licenses, packages):
+    project = config["project"]
+    name = project["name"].replace("-", "_")
+    info = f"{name}-{project['version']}.dist-info"
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise AssertionError(f"duplicate wheel members in {path.name}")
+        contents = {
+            member.filename: archive.read(member) for member in archive.infolist() if not member.is_dir()
+        }
+    required = {f"{info}/{name}" for name in ("METADATA", "WHEEL", "RECORD")}
+    for package in config["tool"]["setuptools"]["packages"]:
+        required.update(f"{package.replace('.', '/')}/{name}" for name in ("__init__.py", "py.typed"))
+    if project.get("scripts") or project.get("gui-scripts") or project.get("entry-points"):
+        required.add(f"{info}/entry_points.txt")
+    if not required <= contents.keys():
+        raise AssertionError(f"missing wheel members in {path.name}: {sorted(required - contents.keys())}")
+    license_metadata(contents[f"{info}/METADATA"], project, licenses, path.name)
+    check_wheel_metadata(contents[f"{info}/WHEEL"], project, path.name)
+    for name, content in licenses.items():
+        if contents.get(f"{info}/licenses/{name}") != content:
+            raise AssertionError(f"wheel license content differs from source in {path.name}: {name}")
+    check_package_contents(contents, packages, path.name)
+    check_entry_points(contents.get(f"{info}/entry_points.txt", b""), project, path.name)
+    check_wheel_members(contents, packages, licenses, info, path.name)
+    records = check_record(contents, info)
+    contents.pop(f"{info}/RECORD")
+    return contents, records
+
+
+def release_wheels(folder, wheels, sources):
+    """Install only sdist-built release wheels after comparing both build paths."""
+    configs = [tomllib.loads((source / "pyproject.toml").read_text("utf8")) for source in sources]
+    licenses = [
+        license_files(source, config["project"]) for source, config in zip(sources, configs, strict=True)
+    ]
+    packages = [package_contents(source, config) for source, config in zip(sources, configs, strict=True)]
+    # Generate every sdist before wheel builds can leave build/ or egg-info state.
+    archives = [
+        sdist(folder, source, config["project"]) for source, config in zip(sources, configs, strict=True)
+    ]
+    for archive, config, files in zip(archives, configs, licenses, strict=True):
+        sdist_licenses(archive, config["project"], files)
+    direct = folder / "source-wheels"
+    direct.mkdir()
+    wheel(folder, direct, *sources)
+    wheel(folder, wheels, *archives)
+    for config, files, expected in zip(configs, licenses, packages, strict=True):
+        project = config["project"]
+        name = project["name"].replace("-", "_")
+        originals = list(direct.glob(f"{name}-*.whl"))
+        rebuilt = list(wheels.glob(f"{name}-*.whl"))
+        if len(originals) != 1 or len(rebuilt) != 1:
+            raise AssertionError(f"expected one wheel per build path for {project['name']}")
+        original, candidate = originals[0], rebuilt[0]
+        if original.name != candidate.name or not candidate.name.startswith(
+            f"{name}-{project['version']}-"
+        ):
+            raise AssertionError(f"incorrect wheel filename for {project['name']}")
+        if wheel_contents(original, config, files, expected) != wheel_contents(
+            candidate, config, files, expected
+        ):
+            raise AssertionError(f"sdist wheel content differs for {project['name']}")
+
+
 def build(folder, wheels):
     source = folder / "source"
     source.mkdir()
@@ -75,7 +425,9 @@ def build(folder, wheels):
             ROOT / name, source / name, ignore=shutil.ignore_patterns("*.egg-info", "build", "__pycache__")
         )
     sdk = source / "sdk"
-    wheel(folder, wheels, source, sdk, sdk / "hooks", sdk / "bridge", source / "examples" / "report")
+    release_wheels(folder, wheels, (source, sdk, sdk / "hooks", sdk / "bridge"))
+    # The example remains an installation fixture, outside release artifact checks.
+    wheel(folder, wheels, source / "examples" / "report")
     # A simulated patch, never released. Keep it outside the normal resolver's search directory.
     version = tomllib.loads((source / "pyproject.toml").read_text("utf8"))["project"]["version"]
     prefix, number = version.rsplit(".", 1)
@@ -448,7 +800,8 @@ def main():
         isolates(root, pluggy)
         full_install(root, version, patch)
     print(
-        f"4 isolated environments, pluggy {pluggy}, plugin install/removal, v2/v3, simulated {version} -> {patch} -> {version}"
+        f"4 sdist/wheel content comparisons, 4 isolated environments, pluggy {pluggy}, "
+        f"plugin install/removal, v2/v3, simulated {version} -> {patch} -> {version}"
     )
 
 

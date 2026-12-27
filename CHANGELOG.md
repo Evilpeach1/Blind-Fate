@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Restore checkpoint cache state when an append transaction fails, including SQLite COMMIT failures, so retries and reopened journals agree.
+
+- Send ready input batches to the worker in one request and validate each bounded reply before receiving the next. Preserve ordered results and all-or-nothing journal commits. Persisted formats and public signatures are unchanged.
+- Monitor each worker execution independently of host validation through a private control pipe. Keep transport deadlines and reject over-deadline results before commit.
+- Recheck queued completion without waiting when the execution monitor resumes across a deadline, avoiding a false timeout after an empty poll without extending the original budget.
+- Cover worker exit during a batch, nonterminating rules during host validation, large pipe replies, and early result-limit rejection with recovery tests.
+- Add storage contract and wire fuzz tests, AI module development guidance, and error catalog consistency checks.
+- Test process exit during partial batch insertion and after commit, rollback failure, and execution-monitor shutdown races. Check error inheritance and bounded static error-code expressions in the architecture gate.
+- Retain worker ownership after cleanup fails so an explicit close can retry reclamation. Make successful worker cleanup idempotent and track storage closure independently.
+- Preserve the original commit exception and its cause when cleanup also fails. Append only the cleanup exception type and a close-retry hint using standard exception notes, without changing public signatures or persisted formats.
+- Compare wheels rebuilt from all four release source archives with direct builds before exercising isolated installations.
+- Include the complete MIT license in every release package and reject license drift in source archives, wheels, and distribution metadata.
+- Reject ambiguous release metadata, inconsistent pure-Python wheel tags, and undeclared artifact members. Require actual test completion and reject damaged worker-coverage data even when a tool exits successfully.
+
 
 ## blind-fate 0.4.3
 

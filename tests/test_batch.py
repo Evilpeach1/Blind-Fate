@@ -2,15 +2,45 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import sleep
 from unittest import TestCase
 from unittest.mock import patch
 
-from blind_fate import Gap, InvalidError, Session
-from blind_fate.runtime import Codec, DeadlineError, Limits, Plugin, Runtime, StorageError
+from blind_fate import Decoded, Gap, InvalidError, Session
+from blind_fate.runtime import Codec, DeadlineError, Limits, Plugin, Runtime, StorageError, WorkerLostError
+from blind_fate.runtime.worker import _reply
 
 from .support import CONFIG, Counter, read, sample
-from .test_host import hang, plugin
+from .test_host import die_on_two, hang, plugin
 from .test_sdk import SharedStore
+
+
+def large_read(item):
+    return Decoded(("x" * 1024,) * 256)
+
+
+def slow_second_read(item):
+    if item.sequence == 2:
+        sleep(0.4)
+    return read(item)
+
+
+class SlowValidationRuntime(Runtime):
+    def _decode_candidate(self, item, previous, data):
+        if previous.offset == 0:
+            sleep(0.8)
+        return super()._decode_candidate(item, previous, data)
+
+
+class ObservedValidationRuntime(Runtime):
+    def _decode_candidate(self, item, previous, data):
+        if not hasattr(self, "worker_alive_after_validation"):
+            process = self._active_worker()._process
+            # Keep validation unfinished until the independent monitor stops the
+            # blocked worker. This is a safety bound, not a short timing claim.
+            process.join(10)
+            self.worker_alive_after_validation = process.is_alive()
+        return super()._decode_candidate(item, previous, data)
 
 
 class Batch(TestCase):
@@ -18,6 +48,63 @@ class Batch(TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "batch.db"
+
+    def test_nonterminating_rule_is_killed_during_host_validation(self):
+        with ObservedValidationRuntime(
+            Plugin(CONFIG, hang, Counter()), self.path, limits=Limits(request_ms=250)
+        ) as host:
+            with self.assertRaises(DeadlineError):
+                host.accept_many((sample(1), sample(2)))
+            self.assertFalse(host.worker_alive_after_validation)
+            self.assertEqual(host.snapshot().offset, 0)
+            self.assertEqual(host.history(), ())
+            self.assertEqual(host.accept(sample(1)).status, "accepted")
+
+    def test_worker_deadline_cannot_hide_behind_host_validation(self):
+        with SlowValidationRuntime(
+            Plugin(CONFIG, slow_second_read, Counter()), self.path, limits=Limits(request_ms=250)
+        ) as host:
+            with self.assertRaises(DeadlineError):
+                host.accept_many((sample(1), sample(2)))
+            self.assertEqual(host.snapshot().offset, 0)
+            self.assertEqual(host.history(), ())
+            self.assertEqual(host.accept(sample(1)).status, "accepted")
+
+    def test_worker_exit_mid_batch_restores_committed_tip(self):
+        with Runtime(Plugin(CONFIG, die_on_two, Counter()), self.path) as host:
+            before = host.snapshot()
+            pid = host.stats().worker_pid
+            with self.assertRaises(WorkerLostError):
+                host.accept_many((sample(1), sample(2), sample(3)))
+            self.assertEqual(host.snapshot(), before)
+            self.assertEqual(host.history(), ())
+            self.assertNotEqual(host.stats().worker_pid, pid)
+            self.assertEqual(host.accept(sample(1)).entry.offset, 1)
+
+    def test_large_replies_cross_pipe_capacity_without_deadlock(self):
+        items = tuple(sample(i, b"x" * 262144) for i in range(1, 9))
+        local = Session(CONFIG, large_read, Counter())
+        expected = tuple(local.accept(item) for item in items)
+        self.assertTrue(all(row.status == "accepted" for row in expected))
+        with Runtime(Plugin(CONFIG, large_read, Counter()), self.path) as host:
+            self.assertEqual(host.accept_many(items), expected)
+            self.assertEqual(host.snapshot(), local.snapshot())
+
+    def test_result_limit_stops_receiving_and_replaces_blocked_worker(self):
+        items = tuple(sample(i) for i in range(1, 9))
+        with Runtime(Plugin(CONFIG, large_read, Counter()), self.path) as host:
+            before = host.snapshot()
+            with (
+                patch("blind_fate.runtime.engine.MAX_BATCH_BYTES", 1024),
+                patch("blind_fate.runtime.worker._reply", wraps=_reply) as replies,
+                self.assertRaisesRegex(InvalidError, "^batch_result_too_large$"),
+            ):
+                host.accept_many(items)
+            # One result followed by the replacement worker's boot reply.
+            self.assertEqual(replies.call_count, 2)
+            self.assertEqual(host.snapshot(), before)
+            self.assertEqual(host.history(), ())
+            self.assertEqual(host.accept(sample(1)).status, "accepted")
 
     def test_mixed_batch_matches_original_sequential_rules(self):
         local = Session(CONFIG, read, Counter())

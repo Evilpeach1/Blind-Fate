@@ -10,7 +10,15 @@ from unittest.mock import patch
 
 import blind_fate
 from tools import codegraph, hostgraph, interface, sdkgraph
-from tools.codegraph import ROOT, build, check_structure, inspect_source
+from tools.codegraph import (
+    ROOT,
+    build,
+    check_error_catalog,
+    check_error_classification,
+    check_structure,
+    error_classification,
+    inspect_source,
+)
 from tools.sdkgraph import dependencies
 
 
@@ -64,6 +72,71 @@ class Architecture(TestCase):
                 codegraph.check_error_docs(ROOT, document)
         codegraph.check_error_docs(ROOT)
 
+    def test_error_catalog_and_classification_are_current(self):
+        check_error_catalog(ROOT)
+        self.assertIn("incompatible_data", codegraph.error_codes(ROOT))
+
+    def test_error_catalog_is_checked_by_cli(self):
+        with (
+            patch.object(sys, "argv", ["codegraph", "--check"]),
+            patch.object(codegraph, "build", return_value=("", [])),
+            patch.object(
+                codegraph, "check_error_classification", side_effect=ValueError("classification_marker")
+            ) as classification,
+            self.assertRaisesRegex(ValueError, "classification_marker"),
+        ):
+            codegraph.main()
+        classification.assert_called_once_with(ROOT)
+
+    def test_error_classification_drift_is_rejected(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            copytree(ROOT / "blind_fate", root / "blind_fate")
+            copytree(ROOT / "sdk", root / "sdk")
+            source = root / "blind_fate/session.py"
+            source.write_text(
+                source.read_text("utf8").replace(
+                    "class BusyError(RuntimeError):", "class BusyError(ValueError):"
+                ),
+                "utf8",
+            )
+            self.assertNotEqual(error_classification(root), codegraph.ERROR_CLASSIFICATION)
+            with self.assertRaisesRegex(ValueError, "error classification drift"):
+                check_error_classification(root)
+
+    def test_error_classification_records_all_direct_bases(self):
+        for bases in ("RuntimeError, ValueError", "ValueError, RuntimeError", "other.RuntimeError", ""):
+            with self.subTest(bases=bases), TemporaryDirectory() as folder:
+                root = Path(folder)
+                source = root / "blind_fate/errors.py"
+                source.parent.mkdir()
+                source.write_text(f"class BusyError({bases}): pass\n", "utf8")
+                expected = tuple(bases.split(", ")) if bases else ()
+                self.assertEqual(error_classification(root), {"BusyError": expected})
+                with (
+                    patch.dict(
+                        codegraph.ERROR_CLASSIFICATION, {"BusyError": ("RuntimeError",)}, clear=True
+                    ),
+                    self.assertRaisesRegex(ValueError, "error classification drift"),
+                ):
+                    check_error_classification(root)
+
+    def test_duplicate_error_class_names_are_rejected(self):
+        definition = "class BusyError(RuntimeError): pass\n"
+        for files in (
+            {"blind_fate/errors.py": definition * 2},
+            {"blind_fate/a.py": definition, "blind_fate/b.py": definition},
+            {"blind_fate/errors.py": definition, "sdk/errors.py": definition},
+        ):
+            with self.subTest(files=tuple(files)), TemporaryDirectory() as folder:
+                root = Path(folder)
+                for name, text in files.items():
+                    source = root / name
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text(text, "utf8")
+                with self.assertRaisesRegex(ValueError, "duplicate error class.*BusyError"):
+                    error_classification(root)
+
     def test_qualified_error_calls_are_documented(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -76,6 +149,70 @@ class Architecture(TestCase):
             self.assertEqual(codegraph.error_codes(root), {"missing_code"})
             with self.assertRaisesRegex(ValueError, "missing_code"):
                 codegraph.check_error_docs(root)
+
+    def test_dynamic_error_code_families_are_documented(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            module = root / "blind_fate/runtime/worker.py"
+            module.parent.mkdir(parents=True)
+            module.write_text(
+                'raise core.InvalidError(f"mismatch_at_{index}")\n'
+                'raise core.InvalidError("missing_" + kind)\n',
+                "utf8",
+            )
+            document = root / "docs/design.md"
+            document.parent.mkdir()
+            document.write_text("mismatch_at_<位置> missing_plugin", "utf8")
+            self.assertEqual(codegraph.error_codes(root), {"mismatch_at_", "missing_"})
+            codegraph.check_error_docs(root, document)
+
+    def test_error_code_expression_prefixes(self):
+        cases = (
+            ('"worker_failed detail"', "worker_failed"),
+            ('" \\tworker_failed\\n detail"', "worker_failed"),
+            ('f"worker_failed {detail}"', "worker_failed"),
+            ('"worker_failed " + detail', "worker_failed"),
+            ('"missing_" + "module"', "missing_module"),
+            ('"mis" + ("sing_" + "module")', "missing_module"),
+            ('("missing_" + kind) + "_suffix"', "missing_"),
+            ('"missing_" + f"module_{kind}"', "missing_module_"),
+            ('"" + "invalid_input"', "invalid_input"),
+            ('"   " + "invalid_input"', "invalid_input"),
+            ('""', None),
+            ('" \\t\\n"', None),
+            ('"" + kind', None),
+            ('" \\t\\n" + kind', None),
+            ('f"{kind}_suffix"', None),
+            ('("incompatible_data " + detail).rstrip()', "incompatible_data"),
+            ('"missing_ ".rstrip() + "module"', "missing_module"),
+            ('" ".rstrip() + "invalid_input"', "invalid_input"),
+            ('"   ".rstrip()', None),
+            ('"invalid_input".rstrip("x")', None),
+            ('"invalid_input".rstrip(chars="x")', None),
+            ('"invalid_input".strip()', None),
+            ('"invalid_%s" % kind', None),
+            ("make_code()", None),
+            ("kind", None),
+            ("42", None),
+        )
+        for expression, expected in cases:
+            with self.subTest(expression=expression):
+                tree = ast.parse(f"raise InvalidError({expression})")
+                actual = codegraph._error_codes_in_tree(tree)
+                self.assertEqual(actual, {expected} if expected else set())
+
+    def test_literal_error_code_concatenation_requires_full_documentation(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "blind_fate/errors.py"
+            source.parent.mkdir()
+            source.write_text('raise InvalidError("missing_" + "new_kind")', "utf8")
+            document = root / "design.md"
+            document.write_text("missing_module", "utf8")
+            with self.assertRaisesRegex(ValueError, "undocumented error codes.*missing_new_kind"):
+                codegraph.check_error_docs(root, document)
+            document.write_text("missing_new_kind", "utf8")
+            codegraph.check_error_docs(root, document)
 
     def test_uses_local_implementation(self):
         self.assertEqual(Path(blind_fate.__file__).resolve(), ROOT / "blind_fate" / "__init__.py")
@@ -234,6 +371,8 @@ class Architecture(TestCase):
 
     def test_document_and_repository_policy(self):
         self.assertIn("LICENSE", codegraph.ROOT_FILES)
+        for relative in ("sdk/LICENSE", "sdk/hooks/LICENSE", "sdk/bridge/LICENSE"):
+            codegraph.check_file(Path(relative), "MIT License")
         for relative in (
             "docs/old.md",
             "tools/obsolete.py",
@@ -265,7 +404,7 @@ class Architecture(TestCase):
             for path in (
                 *ROOT.glob("**/pyproject.toml"),
                 *ROOT.glob("**/__init__.py"),
-                ROOT / "LICENSE",
+                *ROOT.glob("**/LICENSE"),
                 ROOT / "docs/design.md",
                 ROOT / "requirements-dev.txt",
             ):
@@ -276,7 +415,11 @@ class Architecture(TestCase):
             version = blind_fate.__version__
             for path, old, new in (
                 ("sdk/pyproject.toml", 'license = "MIT"', 'license = "Apache-2.0"'),
+                ("sdk/pyproject.toml", 'license-files = ["LICENSE"]', "license-files = []"),
                 ("LICENSE", "MIT License", "Apache License"),
+                ("sdk/LICENSE", "Copyright", "Changed copyright"),
+                ("sdk/hooks/LICENSE", "Permission", "Changed permission"),
+                ("sdk/bridge/LICENSE", "MIT License", "Changed license"),
                 ("sdk/hooks/pyproject.toml", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("sdk/bridge/pyproject.toml", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
                 ("sdk/pyproject.toml", "dependencies = []", 'dependencies = ["pluggy>=1.6,<2"]'),

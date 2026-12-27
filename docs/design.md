@@ -15,7 +15,7 @@
 
 Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频输入的数据面。可覆盖帧走 `Latest`，只有必须落盘的事件才进 `Runtime`。内核不实现网络、分布式、集群或跨机复制。需要跨机数据面的应用应由外部系统分区，并让每条流仍由一个本地写者负责。
 
-以下数据由 `python -B -S -m tools.bench` 测得。测量日期为 2026-12-26，Windows 10 10.0.19045，Python 3.12.0，Intel64 Family 6 Model 94 Stepping 3，SQLite 3.42.0。全部以默认 `journal_mode=delete`、`synchronous=EXTRA` 运行。Session 的输入是每条 1 字节整数 `1`，规则状态分别是单个整数与 64 个整数的元组。Runtime 使用单个整数状态和临时 SQLite 文件。脚本检查最终状态及 Runtime 重开后的快照。磁盘、文件系统与热身状态会影响结果，数据不构成跨机器性能承诺。
+以下是此前由 `python -B -S -m tools.bench` 测得的独立样本，不用于计算后文批量 IPC 改动的提升比例。测量日期为 2026-12-26，Windows 10 10.0.19045，Python 3.12.0，Intel64 Family 6 Model 94 Stepping 3，SQLite 3.42.0。全部以默认 `journal_mode=delete`、`synchronous=EXTRA` 运行。Session 的输入是每条 1 字节整数 `1`，规则状态分别是单个整数与 64 个整数的元组。Runtime 使用单个整数状态和临时 SQLite 文件。脚本检查最终状态及 Runtime 重开后的快照。磁盘、文件系统与热身状态会影响结果，数据不构成跨机器性能承诺。
 
 | 路径 | 状态与批次 | 实测 |
 | --- | --- | --- |
@@ -25,6 +25,23 @@ Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频
 | `Runtime.accept_many` | 32 条/批，50 批 | 808.9 条/秒，1.236 ms/条，39.560 ms/批 |
 
 单机优化先使用 `Latest` 分离可覆盖帧，再通过现有 `accept_many` 合并事务。提高批量上限或改变编码格式必须开新接口或文件格式代际。默认同步接口、确定性校验和持久性不因吞吐放宽。CI 只执行基准冒烟，不设随机器波动的性能阈值。任何热路径改动都应在提交说明记录相同脚本、条件下的前后数据。
+
+批量 IPC 的同批次对照使用 `python -B -m tools.bench --compare-ipc`，每轮对比 32 条输入逐条发送和整批发送，均只提交一次事务，按 AB、BA、AB、BA 顺序运行四轮。计时外逐字节比较完整有序日志与 tip，检查重开快照、已提交数量及无工作进程替换。该命令只在基准进程临时替换传输方法，不改变正式运行接口。并行测试、磁盘负载和进程调度均会影响结果。
+
+在上述机器上启用独立执行监控与逐条完成确认后，一次无并行项目测试的四轮对照得到以下数据。本机日期为 2026-12-26，UTC 为 2026-12-27。每种路径每轮 1,600 条，均使用 32 条批次、相同编码、宿主核验与持久性设置。输入构造、启动、关闭及恢复不计时，数据库提交计入。收益包括发送次数减少、序列化组织及父子进程流水重叠，不能据此推断其他工作负载或旧版本的性能。
+
+| 轮次 | 逐条 IPC，条/秒 | 批量 IPC，条/秒 |
+| --- | --- | --- |
+| 1 | 756.5 | 962.7 |
+| 2 | 722.4 | 937.4 |
+| 3 | 700.0 | 968.5 |
+| 4 | 700.2 | 958.1 |
+
+逐轮配对的吞吐提升为 27.3% 至 38.4%，中位数为 33.3%。两条路径的吞吐中位数分别为 711.3 和 960.4 条/秒。输出中的 `worker_us/row` 包含 IPC、完成确认及宿主解码与核验。监控自身相对旧实现的独立成本尚未在这一对照中测量。
+
+`accept_many` 将已就绪输入一次发送，按顺序逐条接收并核验回复，达到批次结果上限就停止接收并替换工作进程。工作进程通过独立单向控制管道报告每条输入的执行期限和完成，宿主独立线程监控计算及编码，超时即终止工作进程，不等待宿主完成上一条结果的核验。完成信号先于结果发送，管道背压不计入规则计算时间。宿主逐条等待独立监控确认完成信号后才交付候选结果，避免最后一条结果提交与期限判定发生竞争。工作进程自身也在返回候选结果前检查期限，宿主交互看门狗覆盖发送和接收阻塞。该时限不提供操作系统实时调度或宿主核验耗时保证。任何一条失败均不提交整批，持久化格式与公开签名保持不变。
+
+内部 IPC 仅用于同一安装版本新启动的父子进程，不提供跨版本通信接口。本次调整请求分帧并增加执行监控管道，不改变日志编码、SQLite 格式或外部模块契约。升级前关闭旧 Runtime，升级后以新进程恢复已有日志。
 
 ## ADR 1 · 冻结首个基线
 
@@ -63,7 +80,7 @@ Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频
 | [单条输入](../blind_fate/transition.py) | `Sample.content` 为 1 字节至 64 MiB 的 `bytes`。进入解码前的载荷检查失败产生 `rejected / invalid_payload`。运行层对非 `bytes` 或超过 64 MiB 的输入提前抛出 `InvalidError("invalid_transport_payload")`。 |
 | [批次](../blind_fate/runtime/engine.py) | `accept_many` 接收含 1–32 条输入的元组。原始载荷合计最多 64 MiB，编码后的 `Result` 合计另限 64 MiB。多条提交需要 `BatchStore`。 |
 | [进程间通信](../blind_fate/runtime/worker.py) | 工作进程每次返回的回执、快照和表示回执长度的 4 个字节，合计最多 64 MiB。计算整批回执的总大小时，只统计编码后的回执。 |
-| [超时时间](../blind_fate/runtime/contracts.py) | 工作进程处理每条输入的时限由 `Limits.request_ms` 指定，默认 2000 ms（2 秒）。启动时交给 Worker 的启动和规则重放时限由 `startup_ms` 指定，默认 15000 ms（15 秒）。该时限不覆盖宿主进程在打开 Store 时进行的 SQLite 读取、检查点核验或摘要哈希 I/O。两者均须为 1–600000 的整数。 |
+| [超时时间](../blind_fate/runtime/contracts.py) | 工作进程处理每条输入的时限由 `Limits.request_ms` 指定，默认 2000 ms（2 秒）。启动时交给 Worker 的启动和规则重放时限由 `startup_ms` 指定，默认 15000 ms（15 秒）。该时限不覆盖宿主进程在打开 Store 时进行的 SQLite 读取、检查点核验或摘要哈希 I/O。两者均须为 1–600000 的整数。阻塞通信的超时退出依赖操作系统成功终止工作进程并关闭其管道端点，不能无条件保证调用在有限时间内返回，详见[威胁模型](#威胁模型与非目标)。 |
 | 历史记录分页 | `history(after=0, limit=100)` 从 `after` 的下一条开始，`limit` 范围为 1–1000。每页回执编码后合计最多 64 MiB。实际返回的条数可能少于请求条数。读取下一页时，将最后一条记录的 `entry.offset` 作为 `after` 传入。 |
 
 ### ADR 3 · 按会话配置值预算
@@ -119,11 +136,25 @@ with Runtime(plugin, path, limits=Limits(values=values)) as writer:
 | 批次长度或输入总量超限 | `InvalidError("invalid_batch")` 或 `InvalidError("batch_input_too_large")` | 尚未交给工作进程，原实例可继续使用。 |
 | 整批回执编码后超过 64 MiB | `InvalidError("batch_result_too_large")` | 工作进程已处理部分或全部输入，但数据库没有提交这一批记录。Runtime 从最后已提交快照替换工作进程，再抛出异常。减小批次后可在同一实例重试。 |
 | 规则的 `advance` 抛出普通异常，或返回非法变更（包括跳号时给出 64 条原因码） | `Session` 返回 `failed`，原因分别为 `rule_failed` 或 `invalid_transition`，保留旧状态且无事件。 | `Session` 消耗本次输入并打断连续观察。`Runtime` 则抛出 `WorkerLostError("rule_failure_uncommitted")`，整批未提交。Runtime 从最后已提交快照替换工作进程，调用方可在修复或更换输入后重试。 |
-| 工作进程超时 | `DeadlineError` | 超时进程被终止。Runtime 从最后已提交快照启动替代工作进程，超时请求未提交，调用方可决定是否重试。 |
+| 工作进程超时 | 正常超时恢复路径抛出 `DeadlineError`，终止失败时可能持续阻塞，见[威胁模型](#威胁模型与非目标)。 | 成功终止超时进程并解除阻塞交互后，Runtime 从最后已提交快照启动替代工作进程，超时请求未提交，调用方可决定是否重试。 |
 
-规则主动抛出 `InvalidError` 表示拒绝，产生 `rejected / rule_rejected`。解码器的普通异常产生 `failed / decoder_failed`，运行层可提交该回执。规则暂时无法执行时可抛出 `UnavailableError`。同步会话会传递异常，不消耗输入。重放过程中也会传递该异常。使用 `Runtime` 时，工作进程会退出，调用方收到 `WorkerLostError`。`Runtime` 在提交前准备结果的任何普通异常后，都会从最近已确认的内存快照替换工作进程，并重抛原异常；这包括工作进程错误、宿主响应核验失败和回执大小超限。替换失败时 Runtime 关闭，调用方收到替换阶段的异常，`stats().last_error` 与该异常类型一致。SQLite 提交错误的结果可能不确定，此时 Runtime 关闭，调用方必须重开并检查历史后再决定如何继续。
+规则主动抛出 `InvalidError` 表示拒绝，产生 `rejected / rule_rejected`。解码器的普通异常产生 `failed / decoder_failed`，运行层可提交该回执。规则暂时无法执行时可抛出 `UnavailableError`。同步会话会传递异常，不消耗输入。重放过程中也会传递该异常。使用 `Runtime` 时，工作进程会退出，调用方收到 `WorkerLostError`。`Runtime` 在提交前准备结果的普通异常后，会尝试从最近已确认的内存快照替换工作进程，替换成功后重抛原异常。这包括工作进程错误、宿主响应核验失败和回执大小超限。替换失败后执行关闭，关闭成功时传播替换异常，关闭自身失败时传播关闭异常，较早异常通过 Python 异常上下文关联。此恢复路径的 `stats().last_error` 记录最终传播异常的类型。
+
+SQLite 提交错误的结果可能不确定，此时 Runtime 拒绝后续业务输入并执行关闭，调用方必须重开并检查历史后再决定如何继续。提交失败路径始终优先传播原始提交异常对象，`stats().last_error` 与该主异常的类型一致。Runtime 使用 Python 的正常重抛行为，不手动修改原异常的 cause、context 或上下文抑制标志。若关闭也失败，通过原提交异常的 `add_note` 追加清理失败类型和显式重试 `close()` 的提示，不记录清理异常正文、记录内容或清理异常对象链。工作进程和 Store 均关闭失败时，note 仅记录最终的 Store 清理异常类型。原提交异常已有的 note 保留。失败后内存快照、确认的提交计数和分类计数保持不变，即使存储已提交但确认丢失，也不能据此断定事务已回滚。
+
+`with Runtime(...)` 退出时仍通过带锁的 `close()` 重试尚未成功完成的回收。若 with 体已有异常，包括提交异常、普通业务异常或 `SystemExit`，退出清理失败也保留该原异常对象，仅追加相同格式的清理失败类型和重试提示，不手动修改异常链。提交失败清理与退出清理分别失败时，各追加一条 note。退出重试成功时仍传播 with 体原异常。若 with 体正常结束，退出清理异常照常传播。退出清理不更新 `last_error`，普通 with 体异常也不会写入该运行诊断字段。
+
+这是提交失败及上下文管理器退出路径的异常优先级修正，公开签名、错误码和持久化格式保持不变，无需数据迁移。替换失败与显式 `close()` 的异常优先级保持原约定，显式 `close()` 不更新 `last_error`。回收失败后仍保留资源所有权供显式 `close()` 重试。
 
 替换进程使用当前实例持有的最后已提交快照，不重新读取或重放它前面的历史。该快照已在启动时通过相应存储恢复核验，并在每次提交前后由宿主核对。`FullReplay` 仍要求从存储启动时重放历史，除非使用经过验证的版本检查点；进程内替换不改变这项启动规则。
+
+### 关闭与资源回收
+
+关闭先将 `stats().closed` 置为 `True`，拒绝新的业务输入，资源回收仍可能失败。Runtime 仅在工作进程关闭成功后清除其引用。关闭失败时保留该引用，`stats().worker_pid` 继续报告待回收 worker 的 PID，成功回收后为 0。非零 PID 是保留的标识，不证明进程此刻仍存活。PID 为 0 时 Store 关闭仍可能失败。
+
+即使工作进程关闭抛出异常，Runtime 仍会尝试关闭 Store。若两者均失败，Store 关闭异常传播给调用方，工作进程关闭异常保留在异常上下文中。调用方可显式再次调用 `close()`，重试尚未成功完成的回收，已成功关闭的 Store 不会重复关闭。重试不会重新开放业务输入，也不保证回收成功或调用在有限时间内返回，终止失败边界见[威胁模型](#威胁模型与非目标)。
+
+上述显式重试适用于已成功构造并由调用方持有的实例。构造失败时会通过资源栈尝试清理已取得的资源；若清理持续失败，构造调用不会返回可供重试的 Runtime 或 Worker 实例。此时需要宿主或外部监督程序处理残留资源，不能依赖实例的 `close()` 重试保证。
 
 ### 校验边界
 
@@ -131,7 +162,7 @@ with Runtime(plugin, path, limits=Limits(values=values)) as writer:
 
 ## 文件和插件
 
-SQLite 文件格式 2 的记录类型标识与字段名即接口约定：内置类型标识为 `blind_fate.<类名>`（`Source`、`SessionConfig`、`Point`、`Header`、`Gap`、`Observation`、`Decoded`、`Entry`、`EventId`、`Result`、`Snapshot`），自定义记录为 `record.<类名>`；JSON 键名等于 Python 字段名，顺序为 dataclass 声明顺序，没有别名映射层。字段规范的唯一来源是 [编码器](../blind_fate/runtime/codec.py) 的 `_FIELDS` 表；字段名或顺序变化必须升级文件格式（新 `user_version`）；没有旧格式读取路径。
+文件兼容边界见[持久化记录和模块升级](#持久化记录和模块升级)。插件与应用不得直接改写内核拥有的表或记录。
 
 `Decimal` 使用科学计数法时，编码器固定用大写 `E`，不受调用方 `decimal` 显示设置影响。字符串中的 Unicode 代理码位会被拒绝，正常的中文和表情符号可以照常使用。
 
@@ -143,7 +174,7 @@ SQLite 在同一事务中更新一次快照并逐条写入回执。提交前会�
 
 新增的 [Pluggy 插件](plugins.md) 使用独立的注册组 `blind_fate.events.v1`。插件的安装信息不参与 `SessionConfig` 的生成。原有的解码器、规则和校验器仍按各自的注册组解析。查询时逐个读取发行包的元数据，不导入插件。元数据解析失败时会记录警告并跳过该包。同组同名的候选项存在歧义时拒绝加载。
 
-`blind_fate.runtime.reader.Reader(path)` 只读 SQLite 格式 2。`read_many(after, limit)` 在一个只读事务和一个连接内读取一页，默认最多 100 条，硬上限 1000 条，回执总编码大小不超过 64 MiB。返回前关闭连接，再进行解码和回调。单条 `read(after)` 使用相同路径。`Reader` 与 `Runtime.history` 共用回执校验。读取结果不重新执行规则，也不核验整段历史。需要确认状态能否重建时，仍由原程序打开 `Runtime` 执行恢复。
+`blind_fate.runtime.reader.Reader(path)` 只读 SQLite 格式 2。`read_many(after, limit)` 在一个只读事务和一个连接内读取一页，默认最多 100 条，硬上限 1000 条，回执总编码大小不超过 64 MiB。返回前关闭连接，再进行解码和回调。单条 `read(after)` 使用相同路径。`Reader` 与 `Runtime.history` 共用回执校验。自定义记录投影为 `Record(name, fields)`，无需导入应用记录类。读取结果不重新执行规则，不核验整段历史，也不验证可选检查点索引。能够读取投影不代表能够恢复原模块状态。需要确认状态能否重建时，仍由原程序打开 `Runtime` 执行恢复。
 
 `Reader` 和独立事件命令的当前宿主是 SQLite 路径。自定义 `Store` 仍可通过 `Runtime.history()` 和公开的 `Store.rows()` 读取其自身数据；它不会被 SQLite `Reader` 自动接管。自定义存储的读取插件负责提供对应的只读适配器，内核不扫描、猜测或导入其实现。
 
@@ -158,9 +189,25 @@ SQLite 在同一事务中更新一次快照并逐条写入回执。提交前会�
 - [桥接层](../sdk/bridge/blind_fate_bridge/assembly.py)无法唯一确定校验器所属发行包或缺少所需发行包的版本信息时，`_revision()` 返回空字符串。此时即使用 `VerifiedJournal` 也会在每次启动时全量重放，不单独发出警告。
 - `Runtime.stats()` 的 `startup_mode` 和 `startup_replay_rows` 报告首次启动路径与实际执行规则的历史条数。模式包括 `empty`、`full_replay`、`checkpoint`、`verified_checkpoint` 和 `verified_fallback`。最后一种表示版本标识不可用而退回全量重放。`VerifiedJournal` 仍逐条读取并哈希锚点之前的历史，`startup_replay_rows` 只计实际再次执行规则的记录，不代表打开数据库的总 I/O。
 
-默认 `Journal` 不保存检查点，非空历史每次启动都会从位置 1 全量重放规则，并受默认 `startup_ms=15000` 限制。长历史应用应显式使用 `CheckpointJournal`；规则具有稳定 `replay_revision` 且能提供完整版本身份时，可使用 `VerifiedJournal` 跳过已核验前缀的规则重放。两种策略仍读取历史来核验连续性或摘要，不承诺常数时间启动。未实测前不要提高超时上限来掩盖重放成本。
+默认 `Journal` 在 `tip.snap` 保存最终 `Snapshot`，与日志在同一事务提交，但不提供跳过历史规则重放的检查点索引。非空历史每次启动都会从位置 1 全量重放规则，并核对最终快照，受默认 `startup_ms=15000` 限制。长历史应用可显式使用 `CheckpointJournal`，但 `FullReplay` 规则不使用普通检查点加速。规则具有稳定 `replay_revision` 且能提供完整版本身份时，可使用 `VerifiedJournal` 跳过已核验前缀的规则重放。两种策略仍读取历史来核验连续性或摘要，不承诺常数时间启动。未实测前不要提高超时上限来掩盖重放成本。
 
 ## 持久化记录和模块升级
+
+### 当前格式清单
+
+| 维度 | 当前约定 | 兼容边界 |
+| --- | --- | --- |
+| SQLite 布局 | `application_id=0x42464146`，`user_version=2`，基础表为 `tip(id,config,n,snap)` 和 `log(n,body)` | 写入端与 Reader 都要求标识精确匹配。`log.body` 保存编码后的 `Result`，`tip.snap` 保存最终 `Snapshot`。可选检查点表也由格式 2 约束。 |
+| 记录编码 | `Codec` 的规范 JSON、类型标识与字段顺序 | 当前随格式 2 冻结，没有独立的编码版本字段。 |
+| 存储身份 | `tip.config` 保存默认 `SessionConfig`，或包含自定义 `ValueLimits` 的身份元组 | 重开要求完整身份字节一致。相同文件格式号不保证旧程序支持自定义身份或扩大的预算，详见[预算说明](#limits)。 |
+| 检查点索引 | `CheckpointJournal` 可选表 `anchor(id,n,body,checksum)`，`VerifiedJournal` 可选表 `verified_tip(id,n,revision,body,seal)` | `body` 为编码后的 `Snapshot`。没有独立检查点版本字段。`verified_tip.revision` 保存 `replay_revision` 的 UTF-8 字节，版本不同退回全量重放。 |
+| 审计元数据 | 可选检查点实现使用 SHA-256 历史链及检查点摘要或封印 | 默认 `Journal` 不保存摘要链，`log` 没有逐行摘要列。当前没有算法协商或独立审计版本字段。摘要不证明写者身份。 |
+| 模块数据含义 | 模块声明的 `schema`、记录类及语义 revision | 不由发行包版本隐式迁移，旧历史的写入与恢复需要对应的旧模块定义。Reader 可独立投影记录。 |
+| 桥接身份约定 | 桥接层将 schema、提供者身份及模块语义 revision 组合为 `SessionConfig.revision`，形式为 `v1.` 加 60 位十六进制摘要 | `v1` 标识桥接身份组合约定。schema 和模块 revision 没有作为独立版本列写入基础表。 |
+
+SQLite 文件格式号、桥接身份约定、SDK 接口代际、模块语义 revision 和 `VersionedRules.replay_revision` 分别约束不同边界。发行包版本用于依赖解析，桥接层另将相关发行包版本组合为重放优化身份。单纯升级发行包版本保持数据身份不变，但可能使已验证检查点失去复用条件。文件格式号相同仍须满足存储身份、记录定义和模块语义要求，不能据此保证任意旧程序均可读取或恢复。
+
+该清单区分维护责任，没有新增版本字段，也不表示已有迁移工具。未来改变任一持久化维度时，必须明确其版本与其他维度的兼容组合。迁移应离线读取原库、写入独立新库，并在发布目标库前全量重放核对；失败保留原库。当前不支持自动升级旧文件格式。
 
 SQLite 文件格式 2 的记录类型标识与字段名即接口约定：内置类型标识为 `blind_fate.<类名>`（`Source`、`SessionConfig`、`Point`、`Header`、`Gap`、`Observation`、`Decoded`、`Entry`、`EventId`、`Result`、`Snapshot`），自定义记录为 `record.<类名>`；JSON 键名等于 Python 字段名，顺序为 dataclass 声明顺序，没有别名映射层。字段规范的唯一来源是[编码器](../blind_fate/runtime/codec.py)的 `_FIELDS` 表；字段名或顺序变化必须升级文件格式（新 `user_version`）；没有旧格式读取路径。
 
@@ -190,14 +237,14 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 | 接口或阶段 | 异常代码与应对 |
 | --- | --- |
 | 构造与请求 | `invalid_source unknown_source_kind invalid_configuration invalid_gap invalid_input invalid_runtime invalid_deadline invalid_transport_payload invalid_transport_stamp invalid_page offset_exhausted`。修正参数，位置耗尽时另建会话。 |
-| 占用与关闭 | `session_busy runtime_busy` 可原序重试。`session_closed runtime_closed latest_closed` 表示实例已关闭。 |
+| 占用与关闭 | `session_busy runtime_busy` 可原序重试。`session_closed runtime_closed latest_closed` 表示实例拒绝相应业务调用。Runtime 的关闭状态与资源回收边界见[关闭与资源回收](#关闭与资源回收)。 |
 | 批次 | `invalid_batch batch_input_too_large batch_not_supported batch_result_too_large`。见上方超限处理表。 |
 | 最新帧 | `invalid_config foreign_snapshot invalid_sequence invalid_time invalid_snapshot monotonic_clock_failed`。时钟失败后重新建通道。正常返回值为 `ready replaced old expired`。 |
 | 会话插件 | `not_callable synchronous_value_required plugin_signature`。核对同步方法的可调用性及参数。 |
 | 值和回执校验 | `invalid_notes opaque_value hidden_storage custom_equality non_init_fields invalid_constructor value_limit cyclic_value invalid_value_path invalid_events invalid_header invalid_status unexpected_entry unscoped_event`。核对记录、值和事件身份。循环引用或遍历期间结构变化时无法给出有限树的路径。 |
 | 恢复 | `invalid_checkpoint invalid_length invalid_base invalid_watermark invalid_predecessor preview_cannot_advance full_replay_required incomplete_history checkpoint_mismatch`。行内的 `unexpected_read result_changed` 等错误在重放边界合并为 `mismatch_at_<位置>`。拒绝使用未经证实的状态。 |
 | 编解码 | `duplicate_record unregistered_record invalid_record invalid_text record_too_large schema_mismatch frozen_record_required`。解码时将 `bad_arity bad_fields bad_record invalid_value noncanonical_record invalid_length` 等原因统一对外报告为 `invalid_record`。 |
-| 子进程 | `spawn_failed spawn_required worker_deadline worker_disconnected worker_failed worker_exit_failed worker_unavailable rule_failure_uncommitted`。未提交的工作进程故障由 Runtime 从最近已提交快照替换工作进程；若内部状态没有可用工作进程则报告 `worker_unavailable`。SQLite 提交结果不确定时不要替换或重试，关闭 Runtime 后重新打开并核对历史。子进程中的格式错误（例如 `oversized_response`）映射为 `incompatible_data`。 |
+| 子进程 | `spawn_failed spawn_required worker_deadline worker_disconnected worker_failed worker_exit_failed worker_unavailable rule_failure_uncommitted`。未提交的工作进程故障由 Runtime 尝试从最近已提交快照替换工作进程，替换或回收失败见[关闭与资源回收](#关闭与资源回收)。若内部状态没有可用工作进程则报告 `worker_unavailable`。SQLite 提交结果不确定时不要替换或重试，关闭 Runtime 后重新打开并核对历史。子进程中的格式错误（例如 `oversized_response`）映射为 `incompatible_data`。 |
 | 宿主核对 | `invalid_response invalid_position wrong_tip wrong_checkpoint checkpoint_offset_mismatch wrong_page unexpected_record truncated_journal`。不要交付未经确认的结果。 |
 | 文件及事务 | `unsupported_journal config_mismatch inconsistent_tip journal_gap durability_unavailable journal_open journal_read commit_conflict commit_unconfirmed unexpected_journal_changes`。停止写入，重新打开并核对已提交位置。 |
 | 检查点 | `invalid_anchor checkpoint_checksum_mismatch checkpoint_read invalid_replay_revision noncontiguous_audit bad_verified_tip verified_history_changed verified_read incomplete_audit changed_during_replay verified_commit`。核实存储内容、规则版本与并发写入。 |
@@ -223,7 +270,9 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 
 ## 威胁模型与非目标
 
-插件是受信的本地 Python 代码。装配能检查声明、同步签名、可导入名称和唯一性，不能证明任意程序无副作用。宿主隔离超时和崩溃，不隔离操作系统权限。看门狗一旦超时即退出，失效实例必须重建。请求时限针对工作进程交互，不给文件系统提交耗时设上界。检查点摘要用于发现意外损坏，无法抵御同时重写记录和摘要的写者。事件消费者需要按 `EventId` 或配置和位置去重。时钟检查只保证领取瞬间有效，外部设备的实际动作由调用者负责。
+插件是受信的本地 Python 代码。装配能检查声明、同步签名、可导入名称和唯一性，不能证明任意程序无副作用。宿主隔离超时和崩溃，不隔离操作系统权限。看门狗检测到超时会请求终止工作进程，失效实例必须重建。请求时限针对工作进程交互，不给文件系统提交耗时设上界。检查点摘要用于发现意外损坏，无法抵御同时重写记录和摘要的写者。事件消费者需要按 `EventId` 或配置和位置去重。时钟检查只保证领取瞬间有效，外部设备的实际动作由调用者负责。
+
+当前传输使用阻塞式 `send` 和 `recv`。阻塞调用的期限退出依赖操作系统成功终止工作进程并关闭其管道端点。如果 `kill` 失败且对端保持端点打开，进行中的调用可能在期限之后继续阻塞。因此，操作系统终止失败时，期限机制不能承诺调用在有限时间内返回。需要此类返回保证的部署应使用能够回收整个宿主进程的外部监督程序。
 
 Journal 保留全部已提交记录，不提供前缀压缩、删除或留存策略。完整历史是当前恢复、分页读取和事件位置语义的基础。需要归档时由应用负责独立保存，不能把删过前缀的数据库当作可重放的完整内核日志。
 

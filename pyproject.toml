@@ -9,6 +9,7 @@ requires-python = ">=3.12,<3.14"
 description = "Blind Fate session kernel and isolated runtime"
 dependencies = []
 license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 authors = [{name = "Evilpeach1"}]
 classifiers = [
@@ -25,7 +26,6 @@ Documentation = "https://github.com/Evilpeach1/Blind-Fate/tree/main/docs"
 
 [tool.setuptools]
 packages = ["blind_fate", "blind_fate.runtime"]
-
 [tool.setuptools.package-data]
 blind_fate = ["py.typed"]
 "blind_fate.runtime" = ["py.typed"]
@@ -44,6 +44,9 @@ strict = true
 warn_unreachable = true
 show_error_codes = true
 files = ["blind_fate","sdk","tests/sensor.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.coverage.run]
 branch = true
