@@ -20,11 +20,12 @@ from .contracts import (
 )
 from .recovery import DivergedError
 from .session import BusyError, ClosedError, Session
-from .values import InvalidError
+from .values import ChangeUsage, InvalidError, LimitViolation, ValueLimitError, ValueLimits, ValueUsage
 
 __all__ = (
     "BusyError",
     "Change",
+    "ChangeUsage",
     "ClosedError",
     "Decoded",
     "DivergedError",
@@ -34,6 +35,7 @@ __all__ = (
     "Gap",
     "Header",
     "InvalidError",
+    "LimitViolation",
     "Observation",
     "Source",
     "Point",
@@ -44,6 +46,9 @@ __all__ = (
     "Snapshot",
     "SessionConfig",
     "UnavailableError",
+    "ValueLimitError",
+    "ValueLimits",
+    "ValueUsage",
 )
 
-__version__ = "0.4.2"
+__version__ = "0.4.3"

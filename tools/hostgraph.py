@@ -52,6 +52,7 @@ CONSTRUCTORS = {
     "MappingProxyType",
     "field",
     "Limits",
+    "ValueLimits",
     "HookimplMarker",
     "HookspecMarker",
 }

@@ -23,7 +23,7 @@ from .contracts import (
 )
 from .recovery import DivergedError, rebuild, restore_position
 from .transition import Position, apply, read
-from .values import InvalidError, identical, immutable
+from .values import DEFAULT_VALUES, InvalidError, LimitViolation, ValueLimits, identical, immutable
 
 
 class BusyError(RuntimeError):
@@ -57,13 +57,24 @@ class Session(Generic[S, Value, E]):
         _accepts(getattr(rules, "advance", None), 3)
 
     def __init__(
-        self, config: SessionConfig, decode: Callable[[Sample], Decoded[Value]], rules: Rules[S, Value, E]
+        self,
+        config: SessionConfig,
+        decode: Callable[[Sample], Decoded[Value]],
+        rules: Rules[S, Value, E],
+        *,
+        limits: ValueLimits = DEFAULT_VALUES,
     ):
         if type(config) is not SessionConfig:
             raise InvalidError("invalid_configuration")
+        if type(limits) is not ValueLimits:
+            raise InvalidError("invalid_value_limits")
         self.validate_plugins(decode, rules)
         state = rules.initial()
-        immutable(state)
+        immutable(
+            state, nodes=limits.initial_nodes, depth=limits.max_depth, root="initial", name="initial_nodes"
+        )
+        self._limits = limits
+        self._violations: list[LimitViolation] = []
         self._config = config
         self._plugins: tuple[Callable[[Sample], Decoded[Value]], Rules[S, Value, E]] | None = (
             decode,
@@ -81,8 +92,9 @@ class Session(Generic[S, Value, E]):
         history: Iterable[Result[S, Value, E]],
         *,
         expected: Snapshot[S, Value],
+        limits: ValueLimits = DEFAULT_VALUES,
     ) -> Self:
-        return cls.resume(config, decode, rules, history, base=None, expected=expected)
+        return cls.resume(config, decode, rules, history, base=None, expected=expected, limits=limits)
 
     @classmethod
     def resume(
@@ -94,16 +106,17 @@ class Session(Generic[S, Value, E]):
         *,
         base: Snapshot[S, Value] | None,
         expected: Snapshot[S, Value],
+        limits: ValueLimits = DEFAULT_VALUES,
     ) -> Self:
         """存储方已核验检查点时，从下一条记录开始。普通调用仍用 recover。"""
         if type(expected) is not Snapshot or expected.config != config or expected.stopped:
             raise DivergedError("invalid_checkpoint")
-        session = cls(config, decode, rules)
+        session = cls(config, decode, rules, limits=limits)
         if base is not None and isinstance(rules, FullReplay):
             raise DivergedError("full_replay_required")
         if base is not None:
-            session._position = restore_position(config, session._position.state, base)
-        session._position = rebuild(config, rules, session._position, history, expected.offset)
+            session._position = restore_position(config, session._position.state, base, limits)
+        session._position = rebuild(config, rules, session._position, history, expected.offset, limits)
         if not identical(session._snapshot(), expected):
             raise DivergedError("checkpoint_mismatch")
         return session
@@ -119,6 +132,7 @@ class Session(Generic[S, Value, E]):
 
     def accept(self, item: Sample | Gap) -> Result[S, Value, E]:
         with self._exclusive():
+            self._violations.clear()
             if self._plugins is None:
                 raise ClosedError("session_closed")
             decode, rules = self._plugins
@@ -126,11 +140,18 @@ class Session(Generic[S, Value, E]):
             old = self._position
             gate = admit(self._config, old.cursor, row)
             decoded, fault = (
-                read(item, decode) if isinstance(item, Sample) and not gate.denial else (None, None)
+                read(item, decode, self._limits, gate.cursor.offset, self._violations)
+                if isinstance(item, Sample) and not gate.denial
+                else (None, None)
             )
             entry = Entry(self._config, gate.cursor.offset, row, decoded, fault)
-            self._position, result = apply(rules, old, gate, entry)
+            self._position, result = apply(rules, old, gate, entry, self._limits, self._violations)
             return result
+
+    def limit_violations(self) -> tuple[LimitViolation, ...]:
+        """Only the most recent accept call. No input values are retained."""
+        with self._exclusive():
+            return tuple(self._violations)
 
     def _snapshot(self) -> Snapshot[S, Value]:
         pos = self._position

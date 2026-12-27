@@ -4,12 +4,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from blind_fate import InvalidError, Result, SessionConfig
+from blind_fate import InvalidError, Result, SessionConfig, ValueLimitError, ValueLimits
 from blind_fate.limits import MAX_RECORD_BYTES
 from blind_fate.validation import validate_result
 
 from .codec import Codec
-from .contracts import FormatError, Store, check_commit
+from .contracts import DEFAULT_VALUES, FormatError, Store, check_commit
 
 
 def decode_result(
@@ -18,12 +18,16 @@ def decode_result(
     config: SessionConfig,
     offset: int,
     *,
-    project: Callable[[object], object] | None = None,
+    project: Callable[[object], tuple[tuple[str, object], ...] | None] | None = None,
     pending: bool = False,
+    limits: ValueLimits = DEFAULT_VALUES,
 ) -> Result[Any, Any, Any]:
     row = codec.decode(body, Result)
     try:
-        validate_result(row, config, offset, project=project)
+        validate_result(row, config, offset, project=project, limits=limits)
+    except ValueLimitError as exc:
+        code = "invalid_position" if pending else "wrong_page"
+        raise FormatError(f"{code} {exc}") from exc
     except InvalidError as exc:
         raise FormatError("invalid_position" if pending else "wrong_page") from exc
     check_commit(row, pending=pending)

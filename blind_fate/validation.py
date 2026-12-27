@@ -1,6 +1,5 @@
 """检查单条回执的结构和结果。跨记录的顺序和业务规则由恢复过程核对。"""
 
-from collections.abc import Callable
 from inspect import signature
 
 from .admission import Cursor, admit, header
@@ -19,7 +18,18 @@ from .contracts import (
     Source,
     Value,
 )
-from .values import InvalidError, check_notes, identical, immutable, natural, record_fields, validate_change
+from .values import (
+    DEFAULT_VALUES,
+    InvalidError,
+    Projection,
+    ValueLimits,
+    check_notes,
+    identical,
+    immutable,
+    natural,
+    record_fields,
+    validate_change,
+)
 
 FAULTS = frozenset({"invalid_payload", "invalid_decoding", "decoder_failed", "decoder_rejected"})
 
@@ -34,11 +44,25 @@ def validate_record(cls: type[object]) -> tuple[str, ...]:
     return names
 
 
-def validate_decoded(decoded: Decoded[Value], *, project: Callable[[object], object] | None = None) -> None:
+def validate_decoded(
+    decoded: Decoded[Value],
+    *,
+    limits: ValueLimits = DEFAULT_VALUES,
+    project: Projection = None,
+    offset: int = 0,
+) -> None:
     if type(decoded) is not Decoded:
         raise InvalidError("invalid_decoding")
     check_notes(decoded.notes)
-    immutable(decoded.value, project=project)
+    immutable(
+        decoded.value,
+        project=project,
+        nodes=limits.decoded_nodes,
+        depth=limits.max_depth,
+        root="Decoded.value",
+        name="decoded_nodes",
+        offset=offset,
+    )
 
 
 def _header(config: SessionConfig, entry: Entry[Value], offset: int) -> None:
@@ -112,21 +136,45 @@ def validate_result(
     config: SessionConfig,
     offset: int,
     *,
-    project: Callable[[object], object] | None = None,
+    limits: ValueLimits = DEFAULT_VALUES,
+    project: Projection = None,
 ) -> None:
     entry = result.entry
     _header(config, entry, offset)
     if entry.decoded is not None:
-        validate_decoded(entry.decoded, project=project)
+        validate_decoded(entry.decoded, limits=limits, project=project, offset=offset)
     check_notes(result.notes)
     if type(result.status) is not str or not _outcome(entry, result.status, result.notes):
         raise InvalidError("invalid_status")
     if type(result.events) is not tuple or (result.events and result.status != "accepted"):
         raise InvalidError("invalid_events")
     if result.status == "accepted":
-        validate_change(result.state, result.events, project=project)
+        validate_change(result.state, result.events, limits=limits, project=project, offset=offset)
     else:
-        immutable(result.state, project=project)
+        validate_retained(result.state, limits, offset, project=project)
+
+
+def validate_retained(
+    state: object,
+    limits: ValueLimits,
+    offset: int,
+    *,
+    project: Projection = None,
+    root: str = "Result.state",
+) -> None:
+    # A standalone gap or rejection can retain either the initial or a previously accepted state.
+    accepted = min(limits.state_nodes, limits.change_nodes - 1)
+    initial = offset == 1 or limits.initial_nodes >= accepted
+    nodes = limits.initial_nodes if initial else accepted
+    immutable(
+        state,
+        nodes=nodes,
+        depth=limits.max_depth,
+        root=root,
+        name="initial_nodes" if initial else "state_nodes",
+        project=project,
+        offset=offset,
+    )
 
 
 def matches_snapshot(

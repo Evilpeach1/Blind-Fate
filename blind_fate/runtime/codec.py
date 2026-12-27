@@ -19,11 +19,12 @@ from blind_fate import (
     SessionConfig,
     Snapshot,
     Source,
+    ValueLimits,
 )
 from blind_fate.limits import MAX_RECORD_BYTES
 from blind_fate.validation import validate_record
 
-from .contracts import FormatError
+from .contracts import DEFAULT_VALUES, FormatError
 
 type Layout = tuple[str, tuple[str, ...]]
 
@@ -148,6 +149,14 @@ class Codec:
             raise FormatError("invalid_record") from None
 
 
+def identity(codec: Codec, config: SessionConfig, limits: ValueLimits) -> bytes:
+    """Keep default identities byte-stable. Custom budgets bind the Store and its checkpoints."""
+    if limits == DEFAULT_VALUES:
+        return codec.encode(config)
+    settings = tuple((f.name, getattr(limits, f.name)) for f in fields(ValueLimits))
+    return codec.encode((config, settings))
+
+
 @dataclass(frozen=True, slots=True)
 class Record:
     """只读查询中自定义记录的类名和有序字段。"""
@@ -168,6 +177,18 @@ class ReaderCodec(Codec):
 
     def __init__(self) -> None:
         super().__init__(())
+
+    def configuration(self, data: bytes) -> tuple[SessionConfig, ValueLimits]:
+        if not data.startswith(b'["tuple",'):
+            return self.decode(data, SessionConfig), DEFAULT_VALUES
+        try:
+            config, settings = self.decode(data, tuple)
+            limits = ValueLimits(**dict(settings))
+            if type(config) is not SessionConfig or identity(self, config, limits) != data:
+                raise FormatError("config_mismatch")
+            return config, limits
+        except (ValueError, TypeError):
+            raise FormatError("config_mismatch") from None
 
     def _unpack(self, x: object) -> object:
         match x:

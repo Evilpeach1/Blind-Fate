@@ -1,9 +1,16 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from unittest import TestCase
 
 from blind_fate import Change, Decoded, InvalidError
-from blind_fate.values import identical, immutable
+from blind_fate.values import (
+    ValueLimits,
+    _failure,
+    _Measurement,
+    identical,
+    immutable,
+    record_fields,
+)
 
 from .support import Counter, new, sample
 
@@ -33,6 +40,24 @@ def give(value):
 
 
 class Values(TestCase):
+    def test_defensive_measurement_paths_and_non_init_fields(self):
+        @dataclass(frozen=True, slots=True)
+        class Later:
+            value: int
+            hidden: int = field(init=False, default=0)
+
+        with self.assertRaisesRegex(InvalidError, "non_init_fields"):
+            record_fields(Later, init=True)
+        measure = _Measurement(None)
+        measure.measure(((1,),))
+        with self.assertRaisesRegex(InvalidError, "invalid_value_path"):
+            measure.select(((1,),), 5)
+        with self.assertRaisesRegex(InvalidError, "invalid_value_path"):
+            measure.branch((), 1)
+        usage = ValueLimits().measure_decoded(0)
+        with self.assertRaisesRegex(InvalidError, "invalid_value_path"):
+            _failure(usage, "decoded_nodes", 1)
+
     def test_hidden_fields_are_blocked(self):
         hidden = Hidden(1)
         vars(hidden)["image"] = bytearray(128)

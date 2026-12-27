@@ -14,11 +14,11 @@ from .history import decode_result
 __all__ = ("Reader", "Record")
 
 
-def _fields(value: object) -> object:
+def _fields(value: object) -> tuple[tuple[str, object], ...] | None:
     """只计算原记录的字段值，不额外计算只读表示中的名称和包装元组。"""
     if type(value) is Record:
-        return tuple(item for _, item in value.fields)
-    return value
+        return value.fields
+    return None
 
 
 def _query(db: sqlite3.Connection, after: int | None) -> tuple[bytes, int, bytes | None]:
@@ -99,7 +99,7 @@ class Reader:
         self._path = path.resolve()
         self._codec = ReaderCodec()
         self._identity, self._offset, _ = _read(self._path)
-        self._config = self._codec.decode(self._identity, SessionConfig)
+        self._config, self._limits = self._codec.configuration(self._identity)
 
     @property
     def config(self) -> SessionConfig:
@@ -135,6 +135,8 @@ class Reader:
         count, bodies = _read_page(self._path, after, limit, self._identity, self._offset)
         self._offset = count
         return tuple(
-            decode_result(self._codec, body, self._config, after + index, project=_fields)
+            decode_result(
+                self._codec, body, self._config, after + index, project=_fields, limits=self._limits
+            )
             for index, body in enumerate(bodies, 1)
         )

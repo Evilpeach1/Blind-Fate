@@ -38,7 +38,7 @@ from blind_fate.runtime import (
     StorageError,
     WorkerLostError,
 )
-from blind_fate.runtime.worker import Worker
+from blind_fate.runtime.worker import Worker, unpack_response
 from tests.sensor import Reading, build
 
 from .support import CONFIG, Counter, read, sample
@@ -531,3 +531,13 @@ class Data(TestCase):
 
         with self.assertRaises(FormatError):
             Codec((Unsupported,))
+
+
+class ResponseFrameTests(TestCase):
+    def test_rejects_truncated_diagnostic_prefix(self):
+        with self.assertRaises(FormatError):
+            unpack_response(Codec(()), b"!", 1)
+
+    def test_rejects_diagnostic_payload_beyond_frame(self):
+        with self.assertRaises(FormatError):
+            unpack_response(Codec(()), b"!\x00\x00\x00\x05abc", 1)

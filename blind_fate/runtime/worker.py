@@ -3,11 +3,24 @@
 import os
 from collections.abc import Iterable, Iterator
 from contextlib import closing, suppress
+from dataclasses import astuple
 from multiprocessing import context, get_context, parent_process
 from threading import Thread
 from typing import Any, Protocol
 
-from blind_fate import DivergedError, FullReplay, Gap, Result, Rules, Sample, Session, Snapshot
+from blind_fate import (
+    DivergedError,
+    FullReplay,
+    Gap,
+    LimitViolation,
+    Result,
+    Rules,
+    Sample,
+    Session,
+    Snapshot,
+    ValueLimitError,
+    ValueLimits,
+)
 from blind_fate.limits import MAX_RECORD_BYTES
 
 from .codec import Codec
@@ -56,10 +69,12 @@ class _ReplayRules:
         self.advance = rules.advance
 
 
-def _start(port: Port, plugin: Plugin[Any, Any, Any], codec: Codec) -> Session[Any, Any, Any]:
+def _start(
+    port: Port, plugin: Plugin[Any, Any, Any], codec: Codec, limits: ValueLimits
+) -> Session[Any, Any, Any]:
     expected = port.recv_bytes(MAX_RECORD_BYTES)
     if not expected:
-        return Session(plugin.config, plugin.decode, plugin.rules)
+        return Session(plugin.config, plugin.decode, plugin.rules, limits=limits)
     base = port.recv_bytes(MAX_RECORD_BYTES)
     rows = _wire_rows(port)
     rules = plugin.rules
@@ -73,6 +88,7 @@ def _start(port: Port, plugin: Plugin[Any, Any, Any], codec: Codec) -> Session[A
             _results(codec, rows),
             expected=codec.decode(expected, Snapshot),
             base=codec.decode(base, Snapshot) if base else None,
+            limits=limits,
         )
     except Exception:
         # Finish the framed request without decoding or running any more rules.
@@ -93,27 +109,58 @@ def _evaluate(port: Port, session: Session[Any, Any, Any], codec: Codec) -> None
     row = session.accept(port.recv())
     body = codec.encode(row)
     head = codec.encode(session.snapshot())
-    if len(body) + len(head) + 4 > MAX_RECORD_BYTES:
+    prefix = b""
+    violations = session.limit_violations()
+    if violations:
+        detail = codec.encode(astuple(violations[0]))
+        prefix = b"!" + len(detail).to_bytes(4) + detail
+    if len(prefix) + len(body) + len(head) + 4 > MAX_RECORD_BYTES:
         raise FormatError("oversized_response")
-    port.send_bytes(len(body).to_bytes(4) + body + head)
+    port.send_bytes(prefix + len(body).to_bytes(4) + body + head)
 
 
-def _run(port: Port, plugin: Plugin[Any, Any, Any]) -> None:
+def unpack_response(codec: Codec, data: bytes, offset: int) -> tuple[bytes, LimitViolation | None]:
+    # Normal frames start with a 32-bit length below 64 MiB. Diagnostics never enter the log.
+    if not data.startswith(b"!"):
+        return data, None
+    if len(data) < 5:
+        raise FormatError("invalid_response")
+    end = 5 + int.from_bytes(data[1:5])
+    if end > len(data):
+        raise FormatError("invalid_response")
+    fields = codec.decode(data[5:end], tuple)
+    if (
+        len(fields) != 6
+        or tuple(map(type, fields[:5])) != (int, str, int, int, str)
+        or type(fields[5]) not in (str, type(None))
+        or fields[0] != offset
+    ):
+        raise FormatError("invalid_response")
+    return data[end:], LimitViolation(*fields)
+
+
+def _run(port: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
     codec = Codec(plugin.records)
-    with closing(_start(port, plugin, codec)) as session:
+    with closing(_start(port, plugin, codec, limits)) as session:
         port.send_bytes(codec.encode(session.snapshot()))
         while True:
             _evaluate(port, session, codec)
 
 
-def serve(port: Port, plugin: Plugin[Any, Any, Any]) -> None:
+def serve(port: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
     Thread(target=_stop_if_orphaned, daemon=True).start()
     with closing(port), suppress(EOFError, OSError):
         try:
-            _run(port, plugin)
+            _run(port, plugin, limits)
         except (EOFError, OSError):
             return
-        except (FormatError, DivergedError):
+        except ValueLimitError as exc:
+            port.send_bytes(b"!limit" + str(exc).encode("utf8"))
+        except DivergedError as exc:
+            cause = exc.__cause__
+            detail = str(cause).encode("utf8") if isinstance(cause, ValueLimitError) else b""
+            port.send_bytes(b"!format" + detail)
+        except FormatError:
             port.send_bytes(b"!format")
         except Exception:
             port.send_bytes(b"!plugin")
@@ -121,19 +168,21 @@ def serve(port: Port, plugin: Plugin[Any, Any, Any]) -> None:
 
 def _reply(port: Port) -> bytes:
     data = port.recv_bytes(MAX_RECORD_BYTES)
-    if data == b"!format":
-        raise FormatError("incompatible_data")
+    if data.startswith(b"!format"):
+        raise FormatError(("incompatible_data " + data[7:].decode("utf8")).rstrip())
+    if data.startswith(b"!limit"):
+        raise WorkerLostError("worker_failed " + data[6:].decode("utf8"))
     if data == b"!plugin":
         raise WorkerLostError("worker_failed")
     return data
 
 
 class Worker:
-    def __init__(self, plugin: Plugin[Any, Any, Any]):
+    def __init__(self, plugin: Plugin[Any, Any, Any], limits: ValueLimits):
         ctx = get_context("spawn")
         self._port, remote = ctx.Pipe()
         endpoint = _WindowsPipe(remote) if os.name == "nt" else remote
-        self._process = ctx.Process(target=serve, args=(endpoint, plugin), daemon=True)
+        self._process = ctx.Process(target=serve, args=(endpoint, plugin, limits), daemon=True)
         try:
             self._process.start()
         except Exception:

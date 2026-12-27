@@ -21,7 +21,7 @@ from .contracts import (
 )
 from .limits import MAX_BYTES
 from .validation import fault_status, validate_decoded
-from .values import InvalidError, check_notes, validate_change
+from .values import InvalidError, LimitViolation, ValueLimitError, ValueLimits, check_notes, validate_change
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +32,11 @@ class Position(Generic[S, Value]):
 
 
 def read(
-    sample: Sample, decode: Callable[[Sample], Decoded[Value]]
+    sample: Sample,
+    decode: Callable[[Sample], Decoded[Value]],
+    limits: ValueLimits,
+    offset: int,
+    violations: list[LimitViolation],
 ) -> tuple[Decoded[Value] | None, str | None]:
     if type(sample.content) is not bytes or not 0 < len(sample.content) <= MAX_BYTES:
         return None, "invalid_payload"
@@ -45,13 +49,16 @@ def read(
     except Exception:
         return None, "decoder_failed"
     try:
-        validate_decoded(decoded)
+        validate_decoded(decoded, limits=limits, offset=offset)
+    except ValueLimitError as exc:
+        violations.append(exc.violation)
+        return None, "invalid_decoding"
     except Exception:
         return None, "invalid_decoding"
     return decoded, None
 
 
-def _validate(change: Change[S, E], old: S, reserved_notes: int) -> None:
+def _validate(change: Change[S, E], old: S, reserved_notes: int, limits: ValueLimits, offset: int) -> None:
     if (
         type(change) is not Change
         or type(change.state) is not type(old)
@@ -59,7 +66,7 @@ def _validate(change: Change[S, E], old: S, reserved_notes: int) -> None:
     ):
         raise InvalidError("invalid_transition")
     check_notes(change.notes, reserved=reserved_notes)
-    validate_change(change.state, change.events)
+    validate_change(change.state, change.events, limits=limits, offset=offset)
 
 
 def _rule_error(exc: Exception) -> str:
@@ -75,12 +82,16 @@ def _skip(
 
 
 def apply(
-    rules: Rules[S, Value, E], old: Position[S, Value], gate: Admission, entry: Entry[Value]
+    rules: Rules[S, Value, E],
+    old: Position[S, Value],
+    gate: Admission,
+    entry: Entry[Value],
+    limits: ValueLimits,
+    violations: list[LimitViolation],
 ) -> tuple[Position[S, Value], Result[S, Value, E]]:
-    if gate.denial and isinstance(entry.header, Gap):
-        return _skip(old, gate, entry, "gap", gate.denial)
+    denied = "gap" if isinstance(entry.header, Gap) else "rejected"
     if gate.denial:
-        return _skip(old, gate, entry, "rejected", gate.denial)
+        return _skip(old, gate, entry, denied, gate.denial)
     if entry.fault:
         return _skip(old, gate, entry, fault_status(entry.fault), entry.fault)
     decoded = entry.decoded
@@ -97,7 +108,10 @@ def apply(
         return _skip(old, gate, entry, "failed", _rule_error(exc))
     prefix = ("sequence_gap",) if gate.jumped else ()
     try:
-        _validate(change, old.state, len(prefix))
+        _validate(change, old.state, len(prefix), limits, entry.offset)
+    except ValueLimitError as exc:
+        violations.append(exc.violation)
+        return _skip(old, gate, entry, "failed", "invalid_transition")
     except Exception:
         return _skip(old, gate, entry, "failed", "invalid_transition")
     result = Result(entry, "accepted", prefix + change.notes, change.state, change.events)

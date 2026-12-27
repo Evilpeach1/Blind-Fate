@@ -21,13 +21,14 @@
 - [Session](../blind_fate/session.py#L51) · 51
 - [Session.validate_plugins](../blind_fate/session.py#L53) · 53
 - [Session.__init__](../blind_fate/session.py#L59) · 59
-- [Session.recover](../blind_fate/session.py#L76) · 76
-- [Session.resume](../blind_fate/session.py#L88) · 88
-- [Session._exclusive](../blind_fate/session.py#L112) · 112
-- [Session.accept](../blind_fate/session.py#L120) · 120
-- [Session._snapshot](../blind_fate/session.py#L135) · 135
-- [Session.snapshot](../blind_fate/session.py#L147) · 147
-- [Session.close](../blind_fate/session.py#L151) · 151
+- [Session.recover](../blind_fate/session.py#L87) · 87
+- [Session.resume](../blind_fate/session.py#L100) · 100
+- [Session._exclusive](../blind_fate/session.py#L125) · 125
+- [Session.accept](../blind_fate/session.py#L133) · 133
+- [Session.limit_violations](../blind_fate/session.py#L151) · 151
+- [Session._snapshot](../blind_fate/session.py#L156) · 156
+- [Session.snapshot](../blind_fate/session.py#L168) · 168
+- [Session.close](../blind_fate/session.py#L172) · 172
 
 ## [blind_fate/recovery.py](../blind_fate/recovery.py)
 
@@ -35,11 +36,11 @@
 
 直接依赖 admission、contracts、transition、validation、values
 
-- [DivergedError](../blind_fate/recovery.py#L23) · 23
-- [restore_position](../blind_fate/recovery.py#L27) · 27
-- [_validate_previous](../blind_fate/recovery.py#L54) · 54
-- [_replay](../blind_fate/recovery.py#L70) · 70
-- [rebuild](../blind_fate/recovery.py#L93) · 93
+- [DivergedError](../blind_fate/recovery.py#L31) · 31
+- [restore_position](../blind_fate/recovery.py#L35) · 35
+- [_validate_previous](../blind_fate/recovery.py#L73) · 73
+- [_replay](../blind_fate/recovery.py#L101) · 101
+- [rebuild](../blind_fate/recovery.py#L128) · 128
 
 ## [blind_fate/transition.py](../blind_fate/transition.py)
 
@@ -49,10 +50,10 @@
 
 - [Position](../blind_fate/transition.py#L28) · 28
 - [read](../blind_fate/transition.py#L34) · 34
-- [_validate](../blind_fate/transition.py#L54) · 54
-- [_rule_error](../blind_fate/transition.py#L65) · 65
-- [_skip](../blind_fate/transition.py#L71) · 71
-- [apply](../blind_fate/transition.py#L77) · 77
+- [_validate](../blind_fate/transition.py#L61) · 61
+- [_rule_error](../blind_fate/transition.py#L72) · 72
+- [_skip](../blind_fate/transition.py#L78) · 78
+- [apply](../blind_fate/transition.py#L84) · 84
 
 ## [blind_fate/validation.py](../blind_fate/validation.py)
 
@@ -60,14 +61,15 @@
 
 直接依赖 admission、contracts、values
 
-- [validate_record](../blind_fate/validation.py#L27) · 27
-- [validate_decoded](../blind_fate/validation.py#L37) · 37
-- [_header](../blind_fate/validation.py#L44) · 44
-- [fault_status](../blind_fate/validation.py#L64) · 64
-- [_outcome](../blind_fate/validation.py#L68) · 68
-- [_denied](../blind_fate/validation.py#L99) · 99
-- [validate_result](../blind_fate/validation.py#L110) · 110
-- [matches_snapshot](../blind_fate/validation.py#L132) · 132
+- [validate_record](../blind_fate/validation.py#L37) · 37
+- [validate_decoded](../blind_fate/validation.py#L47) · 47
+- [_header](../blind_fate/validation.py#L68) · 68
+- [fault_status](../blind_fate/validation.py#L88) · 88
+- [_outcome](../blind_fate/validation.py#L92) · 92
+- [_denied](../blind_fate/validation.py#L123) · 123
+- [validate_result](../blind_fate/validation.py#L134) · 134
+- [validate_retained](../blind_fate/validation.py#L157) · 157
+- [matches_snapshot](../blind_fate/validation.py#L180) · 180
 
 ## [blind_fate/admission.py](../blind_fate/admission.py)
 
@@ -115,19 +117,46 @@
 
 直接依赖 limits
 
-- [InvalidError](../blind_fate/values.py#L21) · 21
-- [natural](../blind_fate/values.py#L25) · 25
-- [code](../blind_fate/values.py#L29) · 29
-- [valid_text](../blind_fate/values.py#L33) · 33
-- [check_notes](../blind_fate/values.py#L42) · 42
-- [record_fields](../blind_fate/values.py#L47) · 47
-- [_names](../blind_fate/values.py#L71) · 71
-- [_scalar](../blind_fate/values.py#L78) · 78
-- [_reserve](../blind_fate/values.py#L94) · 94
-- [_visit](../blind_fate/values.py#L100) · 100
-- [immutable](../blind_fate/values.py#L124) · 124
-- [validate_change](../blind_fate/values.py#L130) · 130
-- [identical](../blind_fate/values.py#L141) · 141
+- [InvalidError](../blind_fate/values.py#L23) · 23
+- [ValueUsage](../blind_fate/values.py#L28) · 28
+- [ValueUsage.remaining_nodes](../blind_fate/values.py#L40) · 40
+- [ChangeUsage](../blind_fate/values.py#L45) · 45
+- [ValueLimits](../blind_fate/values.py#L52) · 52
+- [ValueLimits.__post_init__](../blind_fate/values.py#L62) · 62
+- [ValueLimits.measure_decoded](../blind_fate/values.py#L71) · 71
+- [ValueLimits.measure_initial](../blind_fate/values.py#L75) · 75
+- [ValueLimits.measure_change](../blind_fate/values.py#L78) · 78
+- [LimitViolation](../blind_fate/values.py#L88) · 88
+- [LimitViolation.__str__](../blind_fate/values.py#L96) · 96
+- [ValueLimitError](../blind_fate/values.py#L103) · 103
+- [ValueLimitError.__init__](../blind_fate/values.py#L106) · 106
+- [natural](../blind_fate/values.py#L114) · 114
+- [code](../blind_fate/values.py#L118) · 118
+- [valid_text](../blind_fate/values.py#L122) · 122
+- [check_notes](../blind_fate/values.py#L131) · 131
+- [record_fields](../blind_fate/values.py#L136) · 136
+- [_names](../blind_fate/values.py#L160) · 160
+- [_scalar](../blind_fate/values.py#L167) · 167
+- [_OverflowError](../blind_fate/values.py#L183) · 183
+- [_visit](../blind_fate/values.py#L187) · 187
+- [_Size](../blind_fate/values.py#L216) · 216
+- [_Size.include](../blind_fate/values.py#L221) · 221
+- [_children](../blind_fate/values.py#L227) · 227
+- [_Measurement](../blind_fate/values.py#L235) · 235
+- [_Measurement.__init__](../blind_fate/values.py#L238) · 238
+- [_Measurement.measure](../blind_fate/values.py#L243) · 243
+- [_Measurement.traverse](../blind_fate/values.py#L255) · 255
+- [_Measurement.node_path](../blind_fate/values.py#L279) · 279
+- [_Measurement.select](../blind_fate/values.py#L287) · 287
+- [_Measurement.depth_path](../blind_fate/values.py#L298) · 298
+- [_Measurement.branch](../blind_fate/values.py#L306) · 306
+- [_Measurement.usage](../blind_fate/values.py#L312) · 312
+- [_Measurement.change](../blind_fate/values.py#L319) · 319
+- [_failure](../blind_fate/values.py#L341) · 341
+- [_change_failure](../blind_fate/values.py#L358) · 358
+- [immutable](../blind_fate/values.py#L370) · 370
+- [validate_change](../blind_fate/values.py#L389) · 389
+- [identical](../blind_fate/values.py#L411) · 411
 
 ## [blind_fate/limits.py](../blind_fate/limits.py)
 
@@ -153,21 +182,23 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 contracts
 
-- [_layout](../blind_fate/runtime/codec.py#L49) · 49
-- [_custom_layout](../blind_fate/runtime/codec.py#L67) · 67
-- [_decimal](../blind_fate/runtime/codec.py#L75) · 75
-- [Codec](../blind_fate/runtime/codec.py#L82) · 82
-- [Codec.__init__](../blind_fate/runtime/codec.py#L83) · 83
-- [Codec._pack](../blind_fate/runtime/codec.py#L94) · 94
-- [Codec._unpack](../blind_fate/runtime/codec.py#L109) · 109
-- [Codec.encode](../blind_fate/runtime/codec.py#L128) · 128
-- [Codec.decode](../blind_fate/runtime/codec.py#L139) · 139
-- [Record](../blind_fate/runtime/codec.py#L152) · 152
-- [_record_name](../blind_fate/runtime/codec.py#L159) · 159
-- [ReaderCodec](../blind_fate/runtime/codec.py#L166) · 166
-- [ReaderCodec.__init__](../blind_fate/runtime/codec.py#L169) · 169
-- [ReaderCodec._unpack](../blind_fate/runtime/codec.py#L172) · 172
-- [ReaderCodec._pack](../blind_fate/runtime/codec.py#L179) · 179
+- [_layout](../blind_fate/runtime/codec.py#L50) · 50
+- [_custom_layout](../blind_fate/runtime/codec.py#L68) · 68
+- [_decimal](../blind_fate/runtime/codec.py#L76) · 76
+- [Codec](../blind_fate/runtime/codec.py#L83) · 83
+- [Codec.__init__](../blind_fate/runtime/codec.py#L84) · 84
+- [Codec._pack](../blind_fate/runtime/codec.py#L95) · 95
+- [Codec._unpack](../blind_fate/runtime/codec.py#L110) · 110
+- [Codec.encode](../blind_fate/runtime/codec.py#L129) · 129
+- [Codec.decode](../blind_fate/runtime/codec.py#L140) · 140
+- [identity](../blind_fate/runtime/codec.py#L152) · 152
+- [Record](../blind_fate/runtime/codec.py#L161) · 161
+- [_record_name](../blind_fate/runtime/codec.py#L168) · 168
+- [ReaderCodec](../blind_fate/runtime/codec.py#L175) · 175
+- [ReaderCodec.__init__](../blind_fate/runtime/codec.py#L178) · 178
+- [ReaderCodec.configuration](../blind_fate/runtime/codec.py#L181) · 181
+- [ReaderCodec._unpack](../blind_fate/runtime/codec.py#L193) · 193
+- [ReaderCodec._pack](../blind_fate/runtime/codec.py#L200) · 200
 
 ## [blind_fate/runtime/contracts.py](../blind_fate/runtime/contracts.py)
 
@@ -175,31 +206,31 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 无
 
-- [VersionedRules](../blind_fate/runtime/contracts.py#L27) · 27
-- [HostError](../blind_fate/runtime/contracts.py#L34) · 34
-- [WorkerLostError](../blind_fate/runtime/contracts.py#L38) · 38
-- [DeadlineError](../blind_fate/runtime/contracts.py#L42) · 42
-- [StorageError](../blind_fate/runtime/contracts.py#L46) · 46
-- [StaleWriterError](../blind_fate/runtime/contracts.py#L50) · 50
-- [FormatError](../blind_fate/runtime/contracts.py#L54) · 54
-- [check_commit](../blind_fate/runtime/contracts.py#L58) · 58
-- [Plugin](../blind_fate/runtime/contracts.py#L70) · 70
-- [Limits](../blind_fate/runtime/contracts.py#L78) · 78
-- [Limits.__post_init__](../blind_fate/runtime/contracts.py#L82) · 82
-- [Stats](../blind_fate/runtime/contracts.py#L90) · 90
-- [Store](../blind_fate/runtime/contracts.py#L106) · 106
-- [Store.checkpoint](../blind_fate/runtime/contracts.py#L107) · 107
-- [Store.rows](../blind_fate/runtime/contracts.py#L108) · 108
-- [Store.commit](../blind_fate/runtime/contracts.py#L109) · 109
-- [Store.close](../blind_fate/runtime/contracts.py#L110) · 110
-- [BatchStore](../blind_fate/runtime/contracts.py#L114) · 114
-- [BatchStore.commit_many](../blind_fate/runtime/contracts.py#L115) · 115
-- [CheckpointStore](../blind_fate/runtime/contracts.py#L119) · 119
-- [CheckpointStore.load_checkpoint](../blind_fate/runtime/contracts.py#L120) · 120
-- [VerifiedStore](../blind_fate/runtime/contracts.py#L124) · 124
-- [VerifiedStore.bind](../blind_fate/runtime/contracts.py#L127) · 127
-- [VerifiedStore.confirm](../blind_fate/runtime/contracts.py#L128) · 128
-- [Response](../blind_fate/runtime/contracts.py#L132) · 132
+- [VersionedRules](../blind_fate/runtime/contracts.py#L29) · 29
+- [HostError](../blind_fate/runtime/contracts.py#L36) · 36
+- [WorkerLostError](../blind_fate/runtime/contracts.py#L40) · 40
+- [DeadlineError](../blind_fate/runtime/contracts.py#L44) · 44
+- [StorageError](../blind_fate/runtime/contracts.py#L48) · 48
+- [StaleWriterError](../blind_fate/runtime/contracts.py#L52) · 52
+- [FormatError](../blind_fate/runtime/contracts.py#L56) · 56
+- [check_commit](../blind_fate/runtime/contracts.py#L60) · 60
+- [Plugin](../blind_fate/runtime/contracts.py#L72) · 72
+- [Limits](../blind_fate/runtime/contracts.py#L80) · 80
+- [Limits.__post_init__](../blind_fate/runtime/contracts.py#L85) · 85
+- [Stats](../blind_fate/runtime/contracts.py#L95) · 95
+- [Store](../blind_fate/runtime/contracts.py#L111) · 111
+- [Store.checkpoint](../blind_fate/runtime/contracts.py#L112) · 112
+- [Store.rows](../blind_fate/runtime/contracts.py#L113) · 113
+- [Store.commit](../blind_fate/runtime/contracts.py#L114) · 114
+- [Store.close](../blind_fate/runtime/contracts.py#L115) · 115
+- [BatchStore](../blind_fate/runtime/contracts.py#L119) · 119
+- [BatchStore.commit_many](../blind_fate/runtime/contracts.py#L120) · 120
+- [CheckpointStore](../blind_fate/runtime/contracts.py#L124) · 124
+- [CheckpointStore.load_checkpoint](../blind_fate/runtime/contracts.py#L125) · 125
+- [VerifiedStore](../blind_fate/runtime/contracts.py#L129) · 129
+- [VerifiedStore.bind](../blind_fate/runtime/contracts.py#L132) · 132
+- [VerifiedStore.confirm](../blind_fate/runtime/contracts.py#L133) · 133
+- [Response](../blind_fate/runtime/contracts.py#L137) · 137
 
 ## [blind_fate/runtime/deadline.py](../blind_fate/runtime/deadline.py)
 
@@ -219,31 +250,32 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 codec、contracts、history、journal、worker
 
-- [_check_item](../blind_fate/runtime/engine.py#L60) · 60
-- [Runtime](../blind_fate/runtime/engine.py#L71) · 71
-- [Runtime.__init__](../blind_fate/runtime/engine.py#L74) · 74
-- [Runtime._boot](../blind_fate/runtime/engine.py#L111) · 111
-- [Runtime._replay_mode](../blind_fate/runtime/engine.py#L141) · 141
-- [Runtime._active_worker](../blind_fate/runtime/engine.py#L152) · 152
-- [Runtime._replace_worker](../blind_fate/runtime/engine.py#L158) · 158
-- [Runtime._base_checkpoint](../blind_fate/runtime/engine.py#L170) · 170
-- [Runtime._validate_checkpoint](../blind_fate/runtime/engine.py#L175) · 175
-- [Runtime._load_checkpoint](../blind_fate/runtime/engine.py#L184) · 184
-- [Runtime.__enter__](../blind_fate/runtime/engine.py#L193) · 193
-- [Runtime.__exit__](../blind_fate/runtime/engine.py#L196) · 196
-- [Runtime._exclusive](../blind_fate/runtime/engine.py#L202) · 202
-- [Runtime._stop](../blind_fate/runtime/engine.py#L210) · 210
-- [Runtime.close](../blind_fate/runtime/engine.py#L221) · 221
-- [Runtime.snapshot](../blind_fate/runtime/engine.py#L225) · 225
-- [Runtime.stats](../blind_fate/runtime/engine.py#L230) · 230
-- [Runtime._candidate](../blind_fate/runtime/engine.py#L248) · 248
-- [Runtime.accept](../blind_fate/runtime/engine.py#L260) · 260
-- [Runtime._prepare](../blind_fate/runtime/engine.py#L264) · 264
-- [Runtime._check_batch](../blind_fate/runtime/engine.py#L282) · 282
-- [Runtime.accept_many](../blind_fate/runtime/engine.py#L294) · 294
-- [Runtime._commit](../blind_fate/runtime/engine.py#L337) · 337
-- [Runtime.history](../blind_fate/runtime/engine.py#L345) · 345
-- [Runtime._page](../blind_fate/runtime/engine.py#L361) · 361
+- [_check_item](../blind_fate/runtime/engine.py#L61) · 61
+- [Runtime](../blind_fate/runtime/engine.py#L72) · 72
+- [Runtime.__init__](../blind_fate/runtime/engine.py#L75) · 75
+- [Runtime._boot](../blind_fate/runtime/engine.py#L113) · 113
+- [Runtime._replay_mode](../blind_fate/runtime/engine.py#L143) · 143
+- [Runtime._active_worker](../blind_fate/runtime/engine.py#L154) · 154
+- [Runtime._replace_worker](../blind_fate/runtime/engine.py#L160) · 160
+- [Runtime._base_checkpoint](../blind_fate/runtime/engine.py#L172) · 172
+- [Runtime._validate_checkpoint](../blind_fate/runtime/engine.py#L177) · 177
+- [Runtime._load_checkpoint](../blind_fate/runtime/engine.py#L186) · 186
+- [Runtime.__enter__](../blind_fate/runtime/engine.py#L195) · 195
+- [Runtime.__exit__](../blind_fate/runtime/engine.py#L198) · 198
+- [Runtime._exclusive](../blind_fate/runtime/engine.py#L204) · 204
+- [Runtime._stop](../blind_fate/runtime/engine.py#L212) · 212
+- [Runtime.close](../blind_fate/runtime/engine.py#L223) · 223
+- [Runtime.snapshot](../blind_fate/runtime/engine.py#L227) · 227
+- [Runtime.stats](../blind_fate/runtime/engine.py#L232) · 232
+- [Runtime.limit_violations](../blind_fate/runtime/engine.py#L250) · 250
+- [Runtime._candidate](../blind_fate/runtime/engine.py#L255) · 255
+- [Runtime.accept](../blind_fate/runtime/engine.py#L282) · 282
+- [Runtime._prepare](../blind_fate/runtime/engine.py#L286) · 286
+- [Runtime._check_batch](../blind_fate/runtime/engine.py#L304) · 304
+- [Runtime.accept_many](../blind_fate/runtime/engine.py#L316) · 316
+- [Runtime._commit](../blind_fate/runtime/engine.py#L360) · 360
+- [Runtime.history](../blind_fate/runtime/engine.py#L368) · 368
+- [Runtime._page](../blind_fate/runtime/engine.py#L384) · 384
 
 ## [blind_fate/runtime/history.py](../blind_fate/runtime/history.py)
 
@@ -252,8 +284,8 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 直接依赖 codec、contracts
 
 - [decode_result](../blind_fate/runtime/history.py#L15) · 15
-- [_checked_rows](../blind_fate/runtime/history.py#L33) · 33
-- [read_rows](../blind_fate/runtime/history.py#L46) · 46
+- [_checked_rows](../blind_fate/runtime/history.py#L37) · 37
+- [read_rows](../blind_fate/runtime/history.py#L50) · 50
 
 ## [blind_fate/runtime/journal.py](../blind_fate/runtime/journal.py)
 
@@ -332,30 +364,31 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 直接依赖 codec、contracts、deadline
 
-- [Port](../blind_fate/runtime/worker.py#L18) · 18
-- [Port.fileno](../blind_fate/runtime/worker.py#L19) · 19
-- [Port.recv_bytes](../blind_fate/runtime/worker.py#L20) · 20
-- [Port.send_bytes](../blind_fate/runtime/worker.py#L21) · 21
-- [Port.recv](../blind_fate/runtime/worker.py#L22) · 22
-- [Port.close](../blind_fate/runtime/worker.py#L23) · 23
-- [_WindowsPipe](../blind_fate/runtime/worker.py#L26) · 26
-- [_WindowsPipe.__init__](../blind_fate/runtime/worker.py#L29) · 29
-- [_WindowsPipe.__reduce__](../blind_fate/runtime/worker.py#L32) · 32
-- [_wire_rows](../blind_fate/runtime/worker.py#L39) · 39
-- [_results](../blind_fate/runtime/worker.py#L44) · 44
-- [_ReplayRules](../blind_fate/runtime/worker.py#L51) · 51
-- [_ReplayRules.__init__](../blind_fate/runtime/worker.py#L54) · 54
-- [_start](../blind_fate/runtime/worker.py#L59) · 59
-- [_stop_if_orphaned](../blind_fate/runtime/worker.py#L85) · 85
-- [_evaluate](../blind_fate/runtime/worker.py#L92) · 92
-- [_run](../blind_fate/runtime/worker.py#L101) · 101
-- [serve](../blind_fate/runtime/worker.py#L109) · 109
-- [_reply](../blind_fate/runtime/worker.py#L122) · 122
-- [Worker](../blind_fate/runtime/worker.py#L131) · 131
-- [Worker.__init__](../blind_fate/runtime/worker.py#L132) · 132
-- [Worker.boot](../blind_fate/runtime/worker.py#L148) · 148
-- [Worker.evaluate](../blind_fate/runtime/worker.py#L161) · 161
-- [Worker.close](../blind_fate/runtime/worker.py#L166) · 166
+- [Port](../blind_fate/runtime/worker.py#L31) · 31
+- [Port.fileno](../blind_fate/runtime/worker.py#L32) · 32
+- [Port.recv_bytes](../blind_fate/runtime/worker.py#L33) · 33
+- [Port.send_bytes](../blind_fate/runtime/worker.py#L34) · 34
+- [Port.recv](../blind_fate/runtime/worker.py#L35) · 35
+- [Port.close](../blind_fate/runtime/worker.py#L36) · 36
+- [_WindowsPipe](../blind_fate/runtime/worker.py#L39) · 39
+- [_WindowsPipe.__init__](../blind_fate/runtime/worker.py#L42) · 42
+- [_WindowsPipe.__reduce__](../blind_fate/runtime/worker.py#L45) · 45
+- [_wire_rows](../blind_fate/runtime/worker.py#L52) · 52
+- [_results](../blind_fate/runtime/worker.py#L57) · 57
+- [_ReplayRules](../blind_fate/runtime/worker.py#L64) · 64
+- [_ReplayRules.__init__](../blind_fate/runtime/worker.py#L67) · 67
+- [_start](../blind_fate/runtime/worker.py#L72) · 72
+- [_stop_if_orphaned](../blind_fate/runtime/worker.py#L101) · 101
+- [_evaluate](../blind_fate/runtime/worker.py#L108) · 108
+- [unpack_response](../blind_fate/runtime/worker.py#L122) · 122
+- [_run](../blind_fate/runtime/worker.py#L142) · 142
+- [serve](../blind_fate/runtime/worker.py#L150) · 150
+- [_reply](../blind_fate/runtime/worker.py#L169) · 169
+- [Worker](../blind_fate/runtime/worker.py#L180) · 180
+- [Worker.__init__](../blind_fate/runtime/worker.py#L181) · 181
+- [Worker.boot](../blind_fate/runtime/worker.py#L197) · 197
+- [Worker.evaluate](../blind_fate/runtime/worker.py#L210) · 210
+- [Worker.close](../blind_fate/runtime/worker.py#L215) · 215
 
 
 # SDK 和插件

@@ -14,6 +14,7 @@ from blind_fate import (
     Sample,
     SessionConfig,
     Snapshot,
+    ValueLimits,
 )
 from blind_fate.limits import MAX_DEADLINE_MS, REQUEST_MS, STARTUP_MS
 
@@ -22,6 +23,7 @@ V = TypeVar("V")
 E = TypeVar("E")
 FORMAT_VERSION = 2
 APP_ID = 0x42464146  # ASCII "BFAF"
+DEFAULT_VALUES = ValueLimits()
 
 
 class VersionedRules(FullReplay):
@@ -78,12 +80,15 @@ class Plugin(Generic[S, V, E]):
 class Limits:
     startup_ms: int = STARTUP_MS
     request_ms: int = REQUEST_MS
+    values: ValueLimits = DEFAULT_VALUES
 
     def __post_init__(self) -> None:
         if any(
             type(x) is not int or not 1 <= x <= MAX_DEADLINE_MS for x in (self.startup_ms, self.request_ms)
         ):
             raise InvalidError("invalid_deadline")
+        if type(self.values) is not ValueLimits:
+            raise InvalidError("invalid_value_limits")
 
 
 @dataclass(frozen=True, slots=True)

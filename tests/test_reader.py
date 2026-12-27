@@ -7,30 +7,121 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from blind_fate import Change, Decoded, Gap, InvalidError, Sample
-from blind_fate.runtime import Codec, FormatError, Plugin, Runtime, StorageError, WorkerLostError
+from blind_fate import Decoded, Gap, InvalidError, Sample, ValueLimits
+from blind_fate.runtime import Codec, FormatError, Limits, Plugin, Runtime, StorageError, WorkerLostError
 from blind_fate.runtime.reader import Reader, Record
 
 from .sensor import Reading, build
 from .support import CONFIG, Counter, new, read, sample
+from .test_budget import Count, Growing, Sizes, nested, vector
+from .test_values import Point
 
 
 def maximum(item):
     return Decoded((Reading(Decimal(1)),) * 1365)
 
 
-class Count:
-    def initial(self):
-        return 0
-
-    def advance(self, state, previous, current):
-        return Change(len(current.value))
-
-
 class ReadOnly(TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory())) / "记录 #100%.db"
         self.plugin = Plugin(CONFIG, read, Counter())
+
+    def test_large_decoding_across_worker_history_reader_and_restart(self):
+        plugin = Plugin(CONFIG, vector, Count())
+        for n in (65536, 100001):
+            path = self.path.with_name(str(n))
+            limits = Limits() if n == 65536 else Limits(values=ValueLimits(decoded_nodes=n))
+            with Runtime(plugin, path, limits=limits) as writer:
+                inputs = tuple(sample(i, str(k).encode()) for i, k in enumerate((n, n - 1, n + 2), 1))
+                rows = writer.accept_many(inputs)
+                self.assertEqual([row.status for row in rows], ["rejected", "accepted", "rejected"])
+                self.assertEqual(rows[1].state, n - 1)
+                self.assertEqual([x.offset for x in writer.limit_violations()], [1, 3])
+                self.assertEqual([x.actual for x in writer.limit_violations()], [n + 1, n + 3])
+                self.assertEqual(writer.limit_violations()[0].path, f"Decoded.value[{n - 1}]")
+                self.assertEqual(writer.history(), rows)
+                self.assertEqual(Reader(path).read_many(), rows)
+                writer.accept(Gap())
+                self.assertEqual(writer.limit_violations(), ())
+                expected = writer.snapshot()
+            with Runtime(plugin, path, limits=limits) as writer:
+                self.assertEqual(writer.snapshot(), expected)
+                self.assertEqual(writer.history(limit=3), rows)
+        with self.assertRaisesRegex(FormatError, "config_mismatch"):
+            Runtime(plugin, path)
+
+    def test_depth_round_trip_above_default_and_at_ceiling(self):
+        plugin = Plugin(CONFIG, nested, Count())
+        limits = Limits(values=ValueLimits(max_depth=128))
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            rows = writer.accept_many((sample(1, b"130"), sample(2, b"128")))
+            self.assertEqual([x.status for x in rows], ["rejected", "accepted"])
+            self.assertEqual(writer.limit_violations()[0].path, "Decoded.value" + "[0]" * 129)
+            self.assertEqual(writer.limit_violations()[0].deepest_path, "Decoded.value" + "[0]" * 130)
+            self.assertEqual(Reader(self.path).read_many(), rows)
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            self.assertEqual(writer.history(), rows)
+
+    def test_rule_limit_diagnostics_and_replacement_use_custom_limits(self):
+        plugin = Plugin(CONFIG, read, Growing(), (Point,))
+        limits = Limits(values=ValueLimits(state_nodes=3, events_nodes=4, change_nodes=7))
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            first = writer.accept(sample(1, b"1"))
+            self.assertEqual(first.status, "accepted")
+            with self.assertRaisesRegex(
+                WorkerLostError, r"events_nodes actual=7 limit=4 path=Change.events\[1\]"
+            ):
+                writer.accept_many((sample(2, b"1"), sample(3, b"2")))
+            self.assertEqual(writer.limit_violations()[0].offset, 3)
+            self.assertEqual(writer.history(), (first,))
+            self.assertEqual(writer.accept(sample(2, b"1")).status, "accepted")
+            self.assertEqual(Reader(self.path).read().state, first.state)
+            self.assertEqual(writer.limit_violations(), ())
+
+    def test_initial_limit_diagnostics_cross_process(self):
+        with self.assertRaisesRegex(WorkerLostError, r"initial_nodes actual=4 limit=3 path=initial\[2\]"):
+            Runtime(
+                Plugin(CONFIG, read, Growing()),
+                self.path,
+                limits=Limits(values=ValueLimits(initial_nodes=3)),
+            )
+
+    def test_custom_change_above_default_round_trip(self):
+        plugin = Plugin(CONFIG, read, Sizes())
+        limits = Limits(values=ValueLimits(events_nodes=5001, change_nodes=7049))
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            first = writer.accept(sample(1, b"5000"))
+            self.assertEqual(first.status, "accepted")
+            self.assertEqual(Reader(self.path).read(), first)
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            self.assertEqual(writer.history(), (first,))
+
+    def test_changed_record_reports_original_field_path_to_both_readers(self):
+        plugin = Plugin(CONFIG, read, Growing(), (Point,))
+        limits = Limits(values=ValueLimits(events_nodes=3))
+        with Runtime(plugin, self.path, limits=limits) as writer:
+            first = writer.accept(sample(1, b"0"))
+            body = Codec((Point,)).encode(replace(first, events=(Point(10, 20),)))
+            with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+                db.execute("UPDATE log SET body=?", (body,))
+            for check in (writer.history, Reader(self.path).read):
+                with self.assertRaisesRegex(
+                    FormatError, r"events_nodes actual=4 limit=3 path=Change.events\[0\].y"
+                ):
+                    check()
+        with self.assertRaisesRegex(FormatError, "events_nodes actual=4 limit=3"):
+            Runtime(plugin, self.path, limits=limits)
+
+    def test_custom_identity_is_canonical(self):
+        with Runtime(self.plugin, self.path) as writer:
+            writer.accept(sample(1))
+        codec = Codec(())
+        for settings in ((), (("max_depth", False),), (("bad", 1),), ((0, 0),)):
+            data = codec.encode((CONFIG, settings))
+            with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+                db.execute("UPDATE tip SET config=?", (data,))
+            with self.assertRaisesRegex(FormatError, "config_mismatch"):
+                Reader(self.path)
 
     def test_absent_and_unrelated_files_are_never_initialized(self):
         with self.assertRaises(StorageError):

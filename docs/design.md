@@ -4,10 +4,10 @@
 
 | 发行包 | 版本 | 直接依赖 |
 | --- | --- | --- |
-| blind-fate | 0.4.2 | 无 |
+| blind-fate | 0.4.3 | 无 |
 | blind-fate-sdk | 2.0.0 | 无 |
 | blind-fate-hooks | 1.1.0 | pluggy>=1.6,<2 |
-| blind-fate-bridge | 2.1.0 | blind-fate-sdk>=2,<3、blind-fate-hooks>=1.1,<2、blind-fate>=0.4.2,<0.5、pluggy>=1.6,<2 |
+| blind-fate-bridge | 2.1.0 | blind-fate-sdk>=2,<3、blind-fate-hooks>=1.1,<2、blind-fate>=0.4.3,<0.5、pluggy>=1.6,<2 |
 
 支持 Python 3.12 和 3.13。核心与可选运行层同包，SQLite 来自标准库。独立开发模块只装 SDK，声明钩子只装 hooks。桥接层装配这三者。示例 blind-fate-report 1.0.0 仅供本地安装，不发布。
 
@@ -56,7 +56,7 @@ Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频
 
 | 项目 | 限额与计数方式 |
 | --- | --- |
-| [解码结果、状态和事件](../blind_fate/values.py) | `Decoded.value` 独享 4096 个节点。`Change.state` 和整个 `Change.events` 元组合计最多 4096 个节点。每棵树的根计 1 个节点，根深度为 0，最大深度为 16。同一对象出现多次时，每次都计数。 |
+| [解码结果、状态和事件](../blind_fate/values.py) | `Decoded.value` 每条默认 65,536 个节点。初始状态、新状态、整组事件各默认 4,096 个节点，新状态与事件合计默认 4,096 个。各棵树从深度 0 开始，默认最深 16。六项均由宿主配置。 |
 | 标量 | 允许 `None`、`bool`、长度最多 1024 个字符的 `str`、绝对值最多 128 位二进制的 `int`。字符串和来源名称须能按 UTF-8 严格编码。仅允许有限 `Decimal`，系数最多 64 位十进制数字，`adjusted()` 在 −128 到 128 之间。 |
 | 容器与记录 | 仅支持元组和直接继承 `object` 的冻结数据类，后者的 `slots` 必须与字段一致。持久化时还须注册自定义记录类型。 |
 | 原因码 | `Decoded.notes` 和 `Result.notes` 都必须是元组，各自最多 64 条。每条须完整匹配 `[a-z][a-z0-9._-]{0,63}`。序号不连续时，内核会在结果中加入 `sequence_gap`，因此规则最多可以返回 63 条原因码。 |
@@ -66,7 +66,53 @@ Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频
 | [超时时间](../blind_fate/runtime/contracts.py) | 工作进程处理每条输入的时限由 `Limits.request_ms` 指定，默认 2000 ms（2 秒）。启动时交给 Worker 的启动和规则重放时限由 `startup_ms` 指定，默认 15000 ms（15 秒）。该时限不覆盖宿主进程在打开 Store 时进行的 SQLite 读取、检查点核验或摘要哈希 I/O。两者均须为 1–600000 的整数。 |
 | 历史记录分页 | `history(after=0, limit=100)` 从 `after` 的下一条开始，`limit` 范围为 1–1000。每页回执编码后合计最多 64 MiB。实际返回的条数可能少于请求条数。读取下一页时，将最后一条记录的 `entry.offset` 作为 `after` 传入。 |
 
+### ADR 3 · 按会话配置值预算
+
+解码器可以输出大数组，规则可以只保留一个计数。将解码预算从 4,096 提高到 65,536 后，两者仍独立计量。每次处理重新计数。根、元组、记录和标量各占一个节点。每个字段值或元素按出现次数计数，包括重复引用。字段名、注记和外层 `Decoded`、`Change` 不占值预算。
+
+| `ValueLimits` 参数 | 默认值 | 计量范围 |
+| --- | ---: | --- |
+| `decoded_nodes` | 65,536 | 单条 `Decoded.value`，也用于快照前驱的值 |
+| `initial_nodes` | 4,096 | 每次启动时 `rules.initial()` 的返回值 |
+| `state_nodes` | 4,096 | 一次 `Change.state` |
+| `events_nodes` | 4,096 | 整个 `Change.events`，空元组也占一个节点 |
+| `change_nodes` | 4,096 | 新状态与整组事件的总和，至少为 2 |
+| `max_depth` | 16 | 以上各棵树的最大深度，允许 0–128。0 允许标量和没有子节点的容器。上限为递归编解码和比较保留栈空间。 |
+
+节点预算为正整数，最大为 2^63−1。布尔值、浮点数和超出范围的配置抛出 `InvalidError("invalid_value_limits")`。状态与事件须同时满足分项和总量。例如 4,096 节点的新状态即使没有事件，仍需把 `change_nodes` 设为至少 4,097。初始状态不受这两项限制。没有变更的回执只保留原状态。单独读取时按可能的初始状态或已接受状态检查，重放时还会核对与前一状态的值和类型是否一致。
+
+```python
+from blind_fate import Session, ValueLimits
+from blind_fate.runtime import Limits, Runtime
+
+values = ValueLimits(
+    decoded_nodes=131_072,
+    initial_nodes=8_192,
+    state_nodes=8_192,
+    events_nodes=2_048,
+    change_nodes=10_240,
+    max_depth=32,
+)
+session = Session(plugin.config, plugin.decode, plugin.rules, limits=values)
+row = session.accept(item)
+for issue in session.limit_violations():
+    print(issue.offset, issue.name, issue.actual, issue.limit, issue.path)
+
+with Runtime(plugin, path, limits=Limits(values=values)) as writer:
+    rows = writer.accept_many(items)
+    for issue in writer.limit_violations():
+        print(issue)
+```
+
+手工恢复时向 `Session.recover` 或 `Session.resume` 传入相同的 `limits=values`。Runtime 的默认配置仍以原 `SessionConfig` 字节标识存储。自定义配置用现有元组编码保存 `(SessionConfig, 按声明顺序排列的参数名值对元组)` 作为存储标识。只读 `Reader(path)` 自动读取它。重开同一个库必须使用相同预算，否则报 `config_mismatch`，不会重写历史。更换自定义预算请使用新库。超时不参与标识。SQLite 表、内置记录字段与 SDK 协议保持不变。旧程序无法读取自定义标识或超过旧上限的记录，回退前应保留升级前的库副本。
+
 ### 超限与失败处理
+
+`Session.limit_violations()` 和 `Runtime.limit_violations()` 返回最近一次 `accept` 或 `accept_many` 的诊断元组，按输入顺序排列。下一次调用会清空，调用方若需留存应及时读取。每条超限输入报告一项，不保存原始内容，不改变回执的原因码。诊断不写入历史，批次回滚时的 offset 只表示候选位置。
+
+- 节点超限时，`actual` 是该项的完整用量，`path` 指向按先根顺序访问的第一个越界节点。先看状态，再看事件，元组下标从 0 开始，记录按字段顺序。分项与总量同时越界时，报告先达到的限制，同一节点优先分项。例子为 `value_limit offset=3 decoded_nodes actual=70001 limit=65536 path=Decoded.value[65535]`。
+- 深度超限时优先报告最深路径和实际深度，并列取第一条。例如 `Change.events[1].payload[0]` 的深度为 3。只在超限后额外遍历以确定完整用量和路径。
+- 初始状态超限时，`Session` 构造抛出 `ValueLimitError`，可查看 `exc.violation`，offset 为 0。Runtime 启动失败时在 `WorkerLostError` 中给出详情。解码超限产生 `rejected / invalid_decoding`，规则超限产生 `failed / invalid_transition`，Runtime 的规则异常也包含超限详情。查看历史及重放遇到不合规记录时，在原异常中附上对应诊断。
 
 | 情况 | 调用结果 | 后续处理 |
 | --- | --- | --- |
@@ -148,7 +194,7 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 | 批次 | `invalid_batch batch_input_too_large batch_not_supported batch_result_too_large`。见上方超限处理表。 |
 | 最新帧 | `invalid_config foreign_snapshot invalid_sequence invalid_time invalid_snapshot monotonic_clock_failed`。时钟失败后重新建通道。正常返回值为 `ready replaced old expired`。 |
 | 会话插件 | `not_callable synchronous_value_required plugin_signature`。核对同步方法的可调用性及参数。 |
-| 值和回执校验 | `invalid_notes opaque_value hidden_storage custom_equality non_init_fields invalid_constructor value_limit invalid_events invalid_header invalid_status unexpected_entry unscoped_event`。核对记录、值和事件身份。 |
+| 值和回执校验 | `invalid_notes opaque_value hidden_storage custom_equality non_init_fields invalid_constructor value_limit cyclic_value invalid_value_path invalid_events invalid_header invalid_status unexpected_entry unscoped_event`。核对记录、值和事件身份。循环引用或遍历期间结构变化时无法给出有限树的路径。 |
 | 恢复 | `invalid_checkpoint invalid_length invalid_base invalid_watermark invalid_predecessor preview_cannot_advance full_replay_required incomplete_history checkpoint_mismatch`。行内的 `unexpected_read result_changed` 等错误在重放边界合并为 `mismatch_at_<位置>`。拒绝使用未经证实的状态。 |
 | 编解码 | `duplicate_record unregistered_record invalid_record invalid_text record_too_large schema_mismatch frozen_record_required`。解码时将 `bad_arity bad_fields bad_record invalid_value noncanonical_record invalid_length` 等原因统一对外报告为 `invalid_record`。 |
 | 子进程 | `spawn_failed spawn_required worker_deadline worker_disconnected worker_failed worker_exit_failed worker_unavailable rule_failure_uncommitted`。未提交的工作进程故障由 Runtime 从最近已提交快照替换工作进程；若内部状态没有可用工作进程则报告 `worker_unavailable`。SQLite 提交结果不确定时不要替换或重试，关闭 Runtime 后重新打开并核对历史。子进程中的格式错误（例如 `oversized_response`）映射为 `incompatible_data`。 |
@@ -163,7 +209,7 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 
 ## 文件约束与限额来源
 
-[limits.py](../blind_fate/limits.py) 定义公共数值上限。`Source.run`、`scope`、`name` 各 1–128 个 Unicode 标量，不能全为空白。`kind` 只能取 `capture recording synthetic preview`。代数、序号、毫秒和位置均为 0 至 2^63−1 的整数，拒绝用布尔值代替。版本化检查点的重放标识至多 256 个字符，空串禁用加速。可选索引从上次位置起至少新增 256 条后随提交更新。初始状态独享 4096 个节点。没有产生变更的回执只校验原状态，不为不存在的变更另计预算。
+[limits.py](../blind_fate/limits.py) 定义公共数值上限和默认预算。`Source.run`、`scope`、`name` 各 1–128 个 Unicode 标量，不能全为空白。`kind` 只能取 `capture recording synthetic preview`。代数、序号、毫秒和位置均为 0 至 2^63−1 的整数，拒绝用布尔值代替。版本化检查点的重放标识至多 256 个字符，空串禁用加速。可选索引从上次位置起至少新增 256 条后随提交更新。
 
 格式 2 使用 `application_id=0x42464146` 和 `user_version=2`。每个文件绑定一个配置。仅初始化无标识且无对象的空库。表为 `tip(id, config, n, snap)` 和 `log(n, body)`，按需启用 `anchor` 或 `verified_tip`。默认要求 `journal_mode=delete`、`synchronous=EXTRA`。使用 `BEGIN IMMEDIATE` 后执行 `UPDATE tip SET n=n+?,snap=? WHERE id=1 AND config=? AND n=?`，必须恰好更新一行。随后逐条写 log。任一步失败就回滚未提交事务。存储确认丢失时调用方仍须重开核对。只读查询不建立索引。
 

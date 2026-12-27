@@ -124,6 +124,8 @@ if __name__ == "__main__":
 
 Expected output is `accepted 7 (7,)`. Keep worker entry points importable and launch the runtime under the main guard. Replace the temporary path with a persistent one for real data and continue with a new sequence number.
 
+Each `Decoded.value` can contain 65,536 nodes by default. To double that, import `ValueLimits` from `blind_fate` and set `values = ValueLimits(decoded_nodes=131_072)`. Pass `limits=values` to `Session` and its recovery methods. For `Runtime`, import `Limits` from `blind_fate.runtime` and pass `limits=Limits(values=values)`. Start a new journal for custom limits and reopen it with the same settings. Call `limit_violations()` after processing to see usage and paths. The [limits table](docs/design.md#limits) covers initial state, new state, events, their combined budget and nesting depth.
+
 ## Choose an input path
 
 | Path | Guarantee | Application responsibility |

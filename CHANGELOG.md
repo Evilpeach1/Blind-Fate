@@ -1,6 +1,12 @@
 # Changelog
 
 
+## blind-fate 0.4.3
+
+- Reject truncated or length-inconsistent runtime diagnostic frames before decoding.
+- Add regression coverage for malformed worker responses.
+
+
 ## blind-fate 0.4.2
 
 - Add `Runtime.stats().worker_replacements` and `last_replacement_error` for worker recovery monitoring without changing result or storage semantics.

@@ -120,6 +120,8 @@ if __name__ == "__main__":
 
 预期输出为 `accepted 7 (7,)`。示例退出时删除临时库。实际应用应使用固定路径，重新打开后从新序号继续。工作进程需要可导入的函数与类。把启动代码放在主程序保护条件内。
 
+每条 `Decoded.value` 默认可容纳 65,536 个节点。要扩大到 131,072，可从 `blind_fate` 导入 `ValueLimits`，设置 `values = ValueLimits(decoded_nodes=131_072)`。创建和恢复 `Session` 时传 `limits=values`，创建和重开 `Runtime` 时传 `limits=Limits(values=values)`，其中 `Limits` 来自 `blind_fate.runtime`。自定义预算请使用新库。处理后用 `limit_violations()` 查看超限位置和用量。[值预算说明](docs/design.md#limits)列出了初始状态、新状态、事件、总量和深度的参数。
+
 ## 输入通道与保证
 
 | 通道 | 内核保证 | 调用方职责 |

@@ -16,15 +16,25 @@ from .contracts import (
     Value,
 )
 from .transition import Position, apply
-from .validation import validate_result
-from .values import InvalidError, identical, immutable, natural
+from .validation import validate_result, validate_retained
+from .values import (
+    InvalidError,
+    LimitViolation,
+    ValueLimitError,
+    ValueLimits,
+    identical,
+    immutable,
+    natural,
+)
 
 
 class DivergedError(InvalidError):
     """指定位置无法重建。"""
 
 
-def restore_position(config: SessionConfig, old: S, base: Snapshot[S, Value]) -> Position[S, Value]:
+def restore_position(
+    config: SessionConfig, old: S, base: Snapshot[S, Value], limits: ValueLimits
+) -> Position[S, Value]:
     """仅接受存储层已核验的检查点。这里检查值类型和时序。"""
     if (
         type(base) is not Snapshot
@@ -41,18 +51,32 @@ def restore_position(config: SessionConfig, old: S, base: Snapshot[S, Value]) ->
         raise DivergedError("invalid_watermark")
     if config.source.kind == "preview" and seq is not None:
         raise DivergedError("preview_cannot_advance")
-    immutable(base.state)
     previous = base.previous
-    # Only an accepted input can change state. It records a time and becomes the previous observation.
+    if previous is not None:
+        immutable(
+            base.state,
+            nodes=min(limits.state_nodes, limits.change_nodes - 1),
+            depth=limits.max_depth,
+            root="Snapshot.state",
+            name="state_nodes",
+            offset=base.offset,
+        )
+        _validate_previous(config, previous, seq, ms, limits, base.offset)
+    else:
+        validate_retained(base.state, limits, base.offset, root="Snapshot.state")
+    # Only an accepted input can change state. Compare only validated values.
     if (ms is None or (base.offset == 1 and previous is None)) and not identical(old, base.state):
         raise DivergedError("invalid_base")
-    if previous is not None:
-        _validate_previous(config, previous, seq, ms)
     return Position(base.state, Cursor(base.offset, seq, ms), previous)
 
 
 def _validate_previous(
-    config: SessionConfig, previous: Observation[Value], seq: int | None, ms: int | None
+    config: SessionConfig,
+    previous: Observation[Value],
+    seq: int | None,
+    ms: int | None,
+    limits: ValueLimits,
+    offset: int,
 ) -> None:
     if (
         type(previous) is not Observation
@@ -64,7 +88,14 @@ def _validate_previous(
         or not identical(previous.point, Point(seq, ms))
     ):
         raise DivergedError("invalid_predecessor")
-    immutable(previous.value)
+    immutable(
+        previous.value,
+        nodes=limits.decoded_nodes,
+        depth=limits.max_depth,
+        root="Snapshot.previous.value",
+        name="decoded_nodes",
+        offset=offset,
+    )
 
 
 def _replay(
@@ -73,13 +104,17 @@ def _replay(
     position: Position[S, Value],
     result: Result[S, Value, E],
     index: int,
+    limits: ValueLimits,
 ) -> Position[S, Value]:
     entry = result.entry
-    validate_result(result, config, index)
+    validate_result(result, config, index, limits=limits)
     gate = admit(config, position.cursor, entry.header)
     if bool(gate.denial) != (entry.decoded is None and entry.fault is None):
         raise InvalidError("unexpected_read")
-    position, actual = apply(rules, position, gate, entry)
+    violations: list[LimitViolation] = []
+    position, actual = apply(rules, position, gate, entry, limits, violations)
+    if violations and actual.status != result.status:
+        raise ValueLimitError(violations[0])
     if not (
         identical(result.state, actual.state)
         and identical(result.events, actual.events)
@@ -96,6 +131,7 @@ def rebuild(
     position: Position[S, Value],
     history: Iterable[Result[S, Value, E]],
     expected: int,
+    limits: ValueLimits,
 ) -> Position[S, Value]:
     if not natural(expected):
         raise DivergedError("invalid_length")
@@ -103,9 +139,11 @@ def rebuild(
         if index > expected or type(result) is not Result:
             raise DivergedError(f"mismatch_at_{index}")
         try:
-            position = _replay(config, rules, position, result, index)
+            position = _replay(config, rules, position, result, index, limits)
         except UnavailableError:
             raise
+        except ValueLimitError as exc:
+            raise DivergedError(f"mismatch_at_{index} {exc}") from exc
         except Exception:
             raise DivergedError(f"mismatch_at_{index}") from None
     if position.cursor.offset != expected:

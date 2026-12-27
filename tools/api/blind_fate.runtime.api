@@ -33,9 +33,9 @@ blind_fate.runtime.Latest(object)
     offer(self, sample: blind_fate.contracts.Sample, *, until_ns: int) -> str
     take(self) -> tuple[blind_fate.runtime.latest.Token, blind_fate.contracts.Sample] | None
 blind_fate.runtime.Limits(object)
-    fields startup_ms request_ms
-    frozen=True slots=('startup_ms', 'request_ms')
-    __init__(self, startup_ms: int = 15000, request_ms: int = 2000) -> None
+    fields startup_ms request_ms values
+    frozen=True slots=('startup_ms', 'request_ms', 'values')
+    __init__(self, startup_ms: int = 15000, request_ms: int = 2000, values: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> None
 blind_fate.runtime.Plugin(Generic)
     fields config decode rules records
     frozen=True slots=('config', 'decode', 'rules', 'records')
@@ -43,11 +43,12 @@ blind_fate.runtime.Plugin(Generic)
 blind_fate.runtime.Runtime(Generic)
     __enter__(self) -> Self
     __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: traceback | None) -> None
-    __init__(self, plugin: blind_fate.runtime.contracts.Plugin[~S, ~V, ~E], path: pathlib.Path, *, limits: blind_fate.runtime.contracts.Limits = Limits(startup_ms=15000, request_ms=2000), store_factory: collections.abc.Callable[[pathlib.Path, bytes], blind_fate.runtime.contracts.Store] = <class 'blind_fate.runtime.journal.Journal'>)
+    __init__(self, plugin: blind_fate.runtime.contracts.Plugin[~S, ~V, ~E], path: pathlib.Path, *, limits: blind_fate.runtime.contracts.Limits = Limits(startup_ms=15000, request_ms=2000, values=ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)), store_factory: collections.abc.Callable[[pathlib.Path, bytes], blind_fate.runtime.contracts.Store] = <class 'blind_fate.runtime.journal.Journal'>)
     accept(self, item: blind_fate.contracts.Sample | blind_fate.contracts.Gap) -> blind_fate.contracts.Result[~S, ~V, ~E]
     accept_many(self, items: tuple[blind_fate.contracts.Sample | blind_fate.contracts.Gap, ...]) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
     close(self) -> None
     history(self, after: int = 0, limit: int = 100) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
+    limit_violations(self) -> tuple[blind_fate.values.LimitViolation, ...]
     snapshot(self) -> blind_fate.contracts.Snapshot[~S, ~V]
     stats(self) -> blind_fate.runtime.contracts.Stats
 blind_fate.runtime.StaleWriterError(StorageError)

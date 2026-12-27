@@ -15,6 +15,7 @@ from blind_fate import (
     FullReplay,
     Gap,
     InvalidError,
+    LimitViolation,
     Result,
     Sample,
     Session,
@@ -33,7 +34,7 @@ from blind_fate.limits import (
 )
 from blind_fate.validation import matches_snapshot
 
-from .codec import Codec
+from .codec import Codec, identity
 from .contracts import (
     BatchStore,
     CheckpointStore,
@@ -52,7 +53,7 @@ from .contracts import (
 )
 from .history import decode_result, read_rows
 from .journal import Journal
-from .worker import Worker
+from .worker import Worker, unpack_response
 
 DEFAULT_LIMITS = Limits()
 
@@ -89,6 +90,7 @@ class Runtime(Generic[S, V, E]):
         Session.validate_plugins(plugin.decode, plugin.rules)
         self._codec = Codec(plugin.records)
         self._limits = limits
+        self._violations: list[LimitViolation] = []
         self._lock = Lock()
         self._closed = False
         self._last_error: str | None = None
@@ -100,9 +102,9 @@ class Runtime(Generic[S, V, E]):
         self._last_replacement_error: str | None = None
         self._worker: Worker | None = None
         with ExitStack() as stack:
-            self._store: Store = store_factory(path, self._codec.encode(plugin.config))
+            self._store: Store = store_factory(path, identity(self._codec, plugin.config, limits.values))
             stack.callback(self._store.close)
-            worker = Worker(plugin)
+            worker = Worker(plugin, limits.values)
             self._worker = worker
             stack.callback(worker.close)
             self._checkpoint = self._boot(plugin.config, plugin.rules)
@@ -159,7 +161,7 @@ class Runtime(Generic[S, V, E]):
         previous, self._worker = self._worker, None
         if previous is not None:
             previous.close()
-        worker = Worker(self._plugin)
+        worker = Worker(self._plugin, self._limits.values)
         self._worker = worker
         checkpoint = self._codec.encode(self._checkpoint)
         base = self._base_checkpoint(checkpoint)
@@ -245,13 +247,33 @@ class Runtime(Generic[S, V, E]):
                 self._last_replacement_error,
             )
 
+    def limit_violations(self) -> tuple[LimitViolation, ...]:
+        """Violations from the latest accept or accept_many call, in input order."""
+        with self._exclusive():
+            return tuple(self._violations)
+
     def _candidate(self, item: Sample | Gap, previous: Snapshot[S, V]) -> Response[S, V, E]:
         data = self._active_worker().evaluate(item, self._limits.request_ms)
+        data, violation = unpack_response(self._codec, data, previous.offset + 1)
+        if violation is not None:
+            self._violations.append(violation)
         split = 4 + int.from_bytes(data[:4])
         if not 4 < split < len(data):
             raise FormatError("invalid_response")
         body, head = data[4:split], data[split:]
-        row = decode_result(self._codec, body, previous.config, previous.offset + 1, pending=True)
+        try:
+            row = decode_result(
+                self._codec,
+                body,
+                previous.config,
+                previous.offset + 1,
+                pending=True,
+                limits=self._limits.values,
+            )
+        except WorkerLostError as exc:
+            if violation is None:
+                raise
+            raise WorkerLostError(f"{exc} {violation}") from exc
         snap = self._codec.decode(head, Snapshot)
         if not matches_snapshot(previous, item, row, snap):
             raise FormatError("wrong_tip")
@@ -294,6 +316,7 @@ class Runtime(Generic[S, V, E]):
     def accept_many(self, items: tuple[Sample | Gap, ...]) -> tuple[Result[S, V, E], ...]:
         """只适用于已就绪的连续输入。数据库全批提交后才返回所有处理结果。"""
         with self._exclusive():
+            self._violations.clear()
             if self._closed:
                 raise ClosedError("runtime_closed")
             self._check_batch(items)
@@ -364,6 +387,8 @@ class Runtime(Generic[S, V, E]):
         for index, data in enumerate(rows, after + 1):
             if used + len(data) > MAX_RECORD_BYTES:
                 break
-            result.append(decode_result(self._codec, data, self._checkpoint.config, index))
+            result.append(
+                decode_result(self._codec, data, self._checkpoint.config, index, limits=self._limits.values)
+            )
             used += len(data)
         return tuple(result)
