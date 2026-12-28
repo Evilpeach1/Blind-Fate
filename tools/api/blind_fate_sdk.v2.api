@@ -1,4 +1,4 @@
-blind_fate_sdk.v2.Decoder(Generic)
+blind_fate_sdk.v2.Decoder[~V](Generic)
     fields schema revision decode records
     frozen=True slots=('schema', 'revision', 'decode', 'records')
     __init__(self, *, schema: str, revision: str, decode: collections.abc.Callable[[blind_fate_sdk.v2.Frame], blind_fate_sdk.v2.Reading[~V]], records: tuple[type[object], ...] = ()) -> None
@@ -6,20 +6,20 @@ blind_fate_sdk.v2.Frame(object)
     fields source sequence sampled_ms content
     frozen=True slots=('source', 'sequence', 'sampled_ms', 'content')
     __init__(self, source: blind_fate_sdk.v2.Source, sequence: int | None, sampled_ms: int | None, content: bytes) -> None
-blind_fate_sdk.v2.Observation(Generic)
+blind_fate_sdk.v2.Observation[~V](Generic)
     fields source sequence sampled_ms value
     frozen=True slots=('source', 'sequence', 'sampled_ms', 'value')
     __init__(self, source: blind_fate_sdk.v2.Source, sequence: int, sampled_ms: int, value: ~V) -> None
-blind_fate_sdk.v2.Reading(Generic)
+blind_fate_sdk.v2.Reading[~V](Generic)
     fields value notes
     frozen=True slots=('value', 'notes')
     __init__(self, value: Optional[~V], notes: tuple[str, ...] = ()) -> None
 blind_fate_sdk.v2.RejectError(ValueError)
-blind_fate_sdk.v2.Rules(Protocol)
+blind_fate_sdk.v2.Rules[~S, ~V, ~E](Protocol)
     __init__(self, *args, **kwargs)
     advance(self, state: ~S, previous: Optional[blind_fate_sdk.v2.Observation[~V]], current: blind_fate_sdk.v2.Observation[~V]) -> blind_fate_sdk.v2.Update[~S, ~E]
     initial(self) -> ~S
-blind_fate_sdk.v2.Ruleset(Generic)
+blind_fate_sdk.v2.Ruleset[~S, ~V, ~E](Generic)
     fields schema revision rules records
     frozen=True slots=('schema', 'revision', 'rules', 'records')
     __init__(self, *, schema: str, revision: str, rules: blind_fate_sdk.v2.Rules[~S, ~V, ~E], records: tuple[type[object], ...] = ()) -> None
@@ -27,7 +27,7 @@ blind_fate_sdk.v2.Source(object)
     fields run scope generation name kind
     frozen=True slots=('run', 'scope', 'generation', 'name', 'kind')
     __init__(self, run: str, scope: str, generation: int, name: str, kind: str) -> None
-blind_fate_sdk.v2.Update(Generic)
+blind_fate_sdk.v2.Update[~S, ~E](Generic)
     fields state events notes
     frozen=True slots=('state', 'events', 'notes')
     __init__(self, state: ~S, events: tuple[~E, ...] = (), notes: tuple[str, ...] = ()) -> None

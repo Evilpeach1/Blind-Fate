@@ -2,8 +2,10 @@
 
 import sys
 from dataclasses import dataclass, replace
+from functools import partial, partialmethod, wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -11,6 +13,9 @@ from blind_fate.runtime import Runtime
 from tools.interface import check
 
 from .support import SOURCE, sample
+
+if TYPE_CHECKING or sys.version_info < (3, 14):
+    from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "sdk"
@@ -33,6 +38,14 @@ def decoder():
     from blind_fate_sdk.v2 import Decoder
 
     return Decoder(schema="test.number", revision="v1", decode=decode)
+
+
+def typed_decoder() -> Any:
+    return replace(decoder(), decode=typed_decode)
+
+
+def typed_decode(frame: Any, /):
+    return decode(frame)
 
 
 def accepts(value):
@@ -93,6 +106,14 @@ def bad_signature():
     return replace(decoder(), decode=decoder)
 
 
+def needs_option(frame: Any, *, option: Any):
+    return decode(frame)
+
+
+def incomplete_decoder():
+    return replace(decoder(), decode=needs_option)
+
+
 async def async_decoder():
     return decoder()
 
@@ -147,6 +168,7 @@ class Plugins(TestCase):
             ("ruleset", "local_rules", "activation_failed"),
             ("decoder", "local_record", "invalid_record"),
             ("decoder", "bad_signature", "invalid_signature"),
+            ("decoder", "incomplete_decoder", "invalid_signature"),
             ("decoder", "async_decoder", "synchronous_required"),
             ("decoder", "generator", "synchronous_required"),
         ):
@@ -155,6 +177,86 @@ class Plugins(TestCase):
                 self.check_error(code)
         self.entries.write_text(ENTRIES, "utf8")
         self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_factory_and_decoder_do_not_require_type_imports(self):
+        self.entries.write_text(ENTRIES.replace(":decoder", ":typed_decoder"), "utf8")
+        plugin = self.connect()
+        self.assertEqual(plugin.decode(sample(1)).value, 7)
+
+    def test_partial_rules_are_checked_before_activation(self):
+        class Deferred:
+            async def __call__(self, option, state, previous, current):
+                raise AssertionError("assembly must not run rules")
+
+        class Immediate:
+            def __call__(self, option, state, previous, current):
+                raise AssertionError("assembly must not run rules")
+
+        with patch.object(Sum, "advance", staticmethod(partial(Deferred(), 1))):
+            self.check_error("synchronous_required")
+        with patch.object(Sum, "advance", staticmethod(partial(Immediate(), 1))):
+            self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_partial_method_rules_cannot_hide_a_deferred_call(self):
+        class Step:
+            async def __call__(self, rules, option, state, previous, current):
+                raise AssertionError("assembly must not run rules")
+
+            def __get__(self, instance, owner):
+                return lambda *args: self(instance, *args)
+
+        def step(rules, option, state, previous, current):
+            raise AssertionError("assembly must not run rules")
+
+        with patch.object(Sum, "advance", partialmethod(Step(), 1)):
+            self.check_error("synchronous_required")
+        with patch.object(Sum, "advance", partialmethod(step, 1)):
+            self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_declared_and_bound_rules_must_execute_synchronously(self):
+        class Deferred:
+            async def __call__(self, cls, state, previous, current):
+                raise AssertionError("assembly must not run rules")
+
+        async def delayed(self, state, previous, current):
+            raise AssertionError("assembly must not run rules")
+
+        @wraps(delayed)
+        def forwarding(*args, **kwargs):
+            return delayed(*args, **kwargs)
+
+        for callback in (classmethod(Deferred()), forwarding):
+            with self.subTest(callback=callback), patch.object(Sum, "advance", callback):
+                self.check_error("synchronous_required")
+        self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_broken_rule_descriptors_fail_only_the_selected_provider(self):
+        def broken(self):
+            raise RuntimeError("private detail")
+
+        for name in ("initial", "advance"):
+            with self.subTest(name=name), patch.object(Sum, name, property(broken)):
+                with self.assertRaises(self.bridge.ModuleError) as caught:
+                    self.connect()
+                self.assertEqual(caught.exception.code, "activation_failed")
+                self.assertNotIn("private detail", str(caught.exception))
+        self.assertEqual(self.connect().config.source, SOURCE)
+
+    def test_decorated_decoder_must_accept_the_actual_call(self):
+        original = decode
+
+        @wraps(original)
+        def extra_option(frame, *, option):
+            raise AssertionError("activation must not run the decoder")
+
+        @wraps(original)
+        def forwarding(*args, **kwargs):
+            return original(*args, **kwargs)
+
+        with patch(__name__ + ".decode", extra_option):
+            self.check_error("invalid_signature")
+        with patch(__name__ + ".decode", forwarding):
+            self.assertEqual(self.connect().decode(sample(1)).value, 7)
 
     def test_contract_must_be_present_and_unique(self):
         self.entries.write_text(ENTRIES.split("[blind_fate.contract")[0], "utf8")
@@ -186,16 +288,24 @@ class Plugins(TestCase):
     def test_order_flags_are_not_contracts(self):
         from blind_fate_hooks.v1 import Contract, hookimpl
 
-        for option in ("tryfirst", "trylast"):
-            with self.subTest(option=option):
+        for options in ({"tryfirst": True}, {"trylast": True}, {"specname": "get_contract"}):
+            with self.subTest(options=options):
 
-                class Ordered:
-                    @hookimpl(**{option: True})
+                class Marked:
+                    @hookimpl(**options)
                     def get_contract(self, schema):
                         return Contract(schema=schema, accepts=accepts)
 
-                with patch(__name__ + ".validator", Ordered()):
+                with patch(__name__ + ".validator", Marked()):
                     self.check_error("unsupported_contract_hook")
+
+        class Aliased:
+            @hookimpl(specname="get_contract")
+            def lookup(self, schema):
+                return Contract(schema=schema, accepts=accepts)
+
+        with patch(__name__ + ".validator", Aliased()):
+            self.check_error("unsupported_contract_hook")
 
     def test_validator_must_be_importable_by_name(self):
         from blind_fate_hooks.v1 import Contract, hookimpl

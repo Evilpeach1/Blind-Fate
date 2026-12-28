@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
+from inspect import signature
 from unittest import TestCase
 
 from blind_fate import Change, Decoded, InvalidError
+from blind_fate.runtime import Codec, FormatError
 from blind_fate.values import (
     ValueLimits,
     _failure,
@@ -40,6 +42,101 @@ def give(value):
 
 
 class Values(TestCase):
+    def test_generated_and_user_equality_in_dynamic_modules_are_distinct(self):
+        namespace = {"dataclass": dataclass}
+        exec(
+            """
+@dataclass(frozen=True, slots=True)
+class Generated:
+    value: int
+
+@dataclass(frozen=True, slots=True)
+class Custom:
+    value: int
+    def __eq__(self, other):
+        return True
+
+@dataclass(frozen=True, slots=True)
+class Disabled:
+    value: int
+    __eq__ = None
+
+class Comparison:
+    __code__ = 1
+    def __call__(self, other):
+        return True
+
+@dataclass(frozen=True, slots=True)
+class CallableEquality:
+    value: int
+    __eq__ = Comparison()
+""",
+            namespace,
+        )
+        self.assertEqual(record_fields(namespace["Generated"]), ("value",))
+        for name in ("Custom", "Disabled", "CallableEquality"):
+            with self.subTest(name=name):
+                cls = namespace[name]
+                with self.assertRaisesRegex(InvalidError, "custom_equality"):
+                    immutable(cls(1))
+                with self.assertRaisesRegex(FormatError, "invalid_record"):
+                    Codec((cls,))
+
+    def test_slot_documentation_preserves_declared_order_and_bytes(self):
+        options = {"doc": "Count in units"} if "doc" in signature(field).parameters else {}
+
+        @dataclass(frozen=True, slots=True)
+        class Reading:
+            count: int = field(**options)
+            code: str
+
+        value = Reading(2, "m")
+        immutable(value)
+        self.assertEqual(record_fields(Reading, init=True), ("count", "code"))
+        codec = Codec((Reading,))
+        data = b'["record.Reading",{"count":2,"code":"m"}]'
+        self.assertEqual(codec.encode(value), data)
+        self.assertEqual(codec.decode(data, Reading), value)
+
+    def test_hidden_storage_survives_forged_slot_declarations(self):
+        for slots in (
+            ("value", "hidden"),
+            {"value": "count", "hidden": None},
+            ("value", "value"),
+            ("value", "__dict__"),
+            ("value", "__weakref__"),
+        ):
+            with self.subTest(slots=slots):
+
+                @dataclass(frozen=True)
+                class Extra:
+                    __slots__ = slots
+                    value: int
+
+                with self.assertRaisesRegex(InvalidError, "hidden_storage"):
+                    record_fields(Extra)
+                Extra.__slots__ = ("value",)
+                with self.assertRaisesRegex(InvalidError, "hidden_storage"):
+                    record_fields(Extra)
+
+    def test_record_slots_match_the_field_descriptors(self):
+        @dataclass(frozen=True)
+        class Documented:
+            __slots__ = {"z": "last", "a": None}
+            z: int
+            a: int
+
+        self.assertEqual(record_fields(Documented), ("z", "a"))
+        for slots in (("a", "z"), {"a": None, "z": "last"}, ["z", "a"]):
+            Documented.__slots__ = slots
+            with self.assertRaisesRegex(InvalidError, "hidden_storage"):
+                record_fields(Documented)
+        Documented.__slots__ = ("z", "a")
+        for descriptor in (Documented.a, Point.x, 0):
+            Documented.z = descriptor
+            with self.assertRaisesRegex(InvalidError, "hidden_storage"):
+                record_fields(Documented)
+
     def test_defensive_measurement_paths_and_non_init_fields(self):
         @dataclass(frozen=True, slots=True)
         class Later:

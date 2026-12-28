@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "blind-fate-report"
 version = "1.0.0"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.11,<3.16"
 dependencies = ["blind-fate-hooks>=1.1,<2", "blind-fate-sdk>=2,<3"]
 
 [project.entry-points."blind_fate.decoder.v2"]

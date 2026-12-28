@@ -66,7 +66,7 @@ Suppose the agent changes the rule to fire on the first high reading. Both versi
 
 Now change only `> 100` to `>= 100`. Replay passes because both readings exceed 100. It takes another test with 100 and 101 to catch the extra equals sign.
 
-Run both experiments from the repository root with Python 3.12 or 3.13 and SQLite. The [demo](tests/replay_demo.py) prints its results in Chinese. It needs no extra packages and removes its temporary database on exit.
+Run both experiments from the repository root with CPython 3.11 through 3.15 and SQLite. The [demo](tests/replay_demo.py) prints its results in Chinese. It needs no extra packages and removes its temporary database on exit.
 
 ```sh
 python -B -X utf8 -m tests.replay_demo
@@ -80,7 +80,9 @@ The project is still young. The demo shows what happens when an alarm rule chang
 
 ## Run a session and recover it
 
-Use Python 3.12 or 3.13 with SQLite. From the repository root in a fresh environment, run `python -m pip install .`. The core and optional runtime use only the standard library.
+Use CPython 3.11 through 3.15. The built-in journal and reader require SQLite 3.37.0 or later. Check the linked version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. For the AI guide, examples and tests, use a full repository checkout.
+
+Activate a fresh virtual environment outside the repository. From the root of a separate source copy, run `python -m pip install .` and `python -m pip check`. Local builds can leave `build/` and `*.egg-info/` directories that fail repository checks. The core and runtime use only the standard library.
 
 Save this as `quickstart.py` outside the checkout and run `python quickstart.py`. The first result is computed in memory. The writer then commits the same input to a temporary file. Reopening the file checks the history before returning the saved state.
 
@@ -136,13 +138,13 @@ Each `Decoded.value` can contain 65,536 nodes by default. To double that, import
 
 Send replaceable frames to `Latest`. Reserve `Runtime` for events that must survive a restart. Replay checks stored observations without calling the decoder or publishing events. An independent reader can deliver a committed event again after a restart.
 
-The default `Journal` replays the full history at startup. Worker startup and rule replay are bounded by `startup_ms`, while Store opening and checkpoint or digest I/O are not covered by that worker deadline. For long histories, explicitly use `CheckpointJournal` or a revisioned `VerifiedJournal`. Inspect `Runtime.stats().startup_mode` and `startup_replay_rows` to see the actual startup path and how many records reran their rules. These modes still read history to check continuity or integrity.
+The default `Journal` replays all history. For long histories, native rules without `FullReplay` can use `CheckpointJournal`. Rules from `connect()` ignore those checkpoints. For these rules, import `VerifiedJournal` from `blind_fate.runtime` and use `Runtime(plugin, path, store_factory=VerifiedJournal)`. The first reopen of a short journal may still replay everything. Once a checkpoint exists for the same replay revision, the runtime reads and verifies the rows it covers and replays only the remaining rows.
 
-`Runtime.stats().worker_replacements` reports successful worker recovery events for operational monitoring.
+For a nonempty `VerifiedJournal`, `writer.stats().startup_mode` reports `verified_checkpoint` when a checkpoint was used. Both `full_replay` (missing checkpoint or changed revision) and `verified_fallback` (unknown replay revision from `connect()`) replay all rows. `startup_replay_rows` counts rows replayed, including gaps. `worker_replacements` counts successful replacements. The `startup_ms` deadline covers worker startup and replay, excluding host storage opening and checkpoint verification. See [recovery details](docs/design.md#检查点与重放).
 
 ## Extend an existing application
 
-Install the optional packages with `python -m pip install ./sdk ./sdk/hooks ./sdk/bridge`. Discover providers with `blind-fate-modules list`. Only explicitly selected modules run. The [report example](examples/report/) reads committed results in a separate process. Installing it leaves the writer and its database unchanged. [Plugin guide](docs/plugins.md) covers names, contracts and removal.
+From the installation copy, run `python -m pip install . ./sdk ./sdk/hooks ./sdk/bridge`, then `python -m pip check`. Discover providers with `blind-fate-modules list`. Only explicitly selected modules run. The [report example](examples/report/) reads committed results in a separate process. Installing it leaves the writer and its database unchanged. The [plugin guide](docs/plugins.md) covers names, contracts and removal.
 
 ## Scope and security
 
@@ -154,4 +156,4 @@ The journal is append-only. Blind Fate does not compact or delete committed hist
 
 ## Contribute
 
-Install `python -m pip install -r requirements-dev.txt` and run `python -B -X utf8 -m tools.verify`. Include a failing regression first. Review the [dependency graph](docs/CODEGRAPH.md), public signatures and [release rules](docs/design.md) before changing any contract. For reproducible local measurements use `python -B -S -m tools.bench`.
+Use a clean checkout and a separate development environment outside it. From the checkout root, run `python -m pip install -r requirements-dev.txt`, then `python -B -X utf8 -m tools.verify`. Include a failing regression first. Review the [dependency graph](docs/CODEGRAPH.md), public signatures and [release rules](docs/design.md) before changing any contract. For reproducible local measurements use `python -B -S -m tools.bench`.

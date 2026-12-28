@@ -1,5 +1,5 @@
 blind_fate.BusyError(RuntimeError)
-blind_fate.Change(Generic)
+blind_fate.Change[~S, ~E](Generic)
     fields state events notes
     frozen=True slots=('state', 'events', 'notes')
     __init__(self, state: ~S, events: tuple[~E, ...] = (), notes: tuple[str, ...] = ()) -> None
@@ -8,12 +8,12 @@ blind_fate.ChangeUsage(object)
     frozen=True slots=('state', 'events', 'total')
     __init__(self, state: blind_fate.values.ValueUsage, events: blind_fate.values.ValueUsage, total: blind_fate.values.ValueUsage) -> None
 blind_fate.ClosedError(RuntimeError)
-blind_fate.Decoded(Generic)
+blind_fate.Decoded[~Value](Generic)
     fields value notes
     frozen=True slots=('value', 'notes')
     __init__(self, value: Optional[~Value], notes: tuple[str, ...] = ()) -> None
 blind_fate.DivergedError(InvalidError)
-blind_fate.Entry(Generic)
+blind_fate.Entry[~Value](Generic)
     fields config offset header decoded fault
     frozen=True slots=('config', 'offset', 'header', 'decoded', 'fault')
     __init__(self, config: blind_fate.contracts.SessionConfig, offset: int, header: blind_fate.contracts.Header | blind_fate.contracts.Gap, decoded: Optional[blind_fate.contracts.Decoded[~Value]] = None, fault: str | None = None) -> None
@@ -35,7 +35,7 @@ blind_fate.LimitViolation(object)
     fields offset name actual limit path deepest_path
     frozen=True slots=('offset', 'name', 'actual', 'limit', 'path', 'deepest_path')
     __init__(self, offset: int, name: str, actual: int, limit: int, path: str, deepest_path: str | None = None) -> None
-blind_fate.Observation(Generic)
+blind_fate.Observation[~Value](Generic)
     fields config point value
     frozen=True slots=('config', 'point', 'value')
     __init__(self, config: blind_fate.contracts.SessionConfig, point: blind_fate.contracts.Point, value: ~Value) -> None
@@ -43,12 +43,12 @@ blind_fate.Point(object)
     fields sequence sampled_ms
     frozen=True slots=('sequence', 'sampled_ms')
     __init__(self, sequence: int, sampled_ms: int) -> None
-blind_fate.Result(Generic)
+blind_fate.Result[~S, ~Value, ~E](Generic)
     fields entry status notes state events
     frozen=True slots=('entry', 'status', 'notes', 'state', 'events')
     __init__(self, entry: blind_fate.contracts.Entry[~Value], status: str, notes: tuple[str, ...], state: ~S, events: tuple[~E, ...] = ()) -> None
     messages(self) -> tuple[tuple[blind_fate.contracts.EventId, ~E], ...]
-blind_fate.Rules(Protocol)
+blind_fate.Rules[~S, ~Value, ~E](Protocol)
     __init__(self, *args, **kwargs)
     advance(self, state: ~S, previous: Optional[blind_fate.contracts.Observation[~Value]], current: blind_fate.contracts.Observation[~Value]) -> blind_fate.contracts.Change[~S, ~E]
     initial(self) -> ~S
@@ -56,20 +56,20 @@ blind_fate.Sample(object)
     fields source sequence sampled_ms content
     frozen=True slots=('source', 'sequence', 'sampled_ms', 'content', '__weakref__')
     __init__(self, source: blind_fate.contracts.Source, sequence: int | None, sampled_ms: int | None, content: bytes) -> None
-blind_fate.Session(Generic)
+blind_fate.Session[~S, ~Value, ~E](Generic)
     __init__(self, config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E], *, limits: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16))
     accept(self, item: blind_fate.contracts.Sample | blind_fate.contracts.Gap) -> blind_fate.contracts.Result[~S, ~Value, ~E]
     close(self) -> blind_fate.contracts.Snapshot[~S, ~Value]
     limit_violations(self) -> tuple[blind_fate.values.LimitViolation, ...]
-    recover(config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E], history: collections.abc.Iterable[blind_fate.contracts.Result[~S, ~Value, ~E]], *, expected: blind_fate.contracts.Snapshot[~S, ~Value], limits: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> Self
-    resume(config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E], history: collections.abc.Iterable[blind_fate.contracts.Result[~S, ~Value, ~E]], *, base: Optional[blind_fate.contracts.Snapshot[~S, ~Value]], expected: blind_fate.contracts.Snapshot[~S, ~Value], limits: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> Self
+    classmethod recover(config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E], history: collections.abc.Iterable[blind_fate.contracts.Result[~S, ~Value, ~E]], *, expected: blind_fate.contracts.Snapshot[~S, ~Value], limits: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> Self
+    classmethod resume(config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E], history: collections.abc.Iterable[blind_fate.contracts.Result[~S, ~Value, ~E]], *, base: Optional[blind_fate.contracts.Snapshot[~S, ~Value]], expected: blind_fate.contracts.Snapshot[~S, ~Value], limits: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> Self
     snapshot(self) -> blind_fate.contracts.Snapshot[~S, ~Value]
-    validate_plugins(decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E]) -> None
+    staticmethod validate_plugins(decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~Value]], rules: blind_fate.contracts.Rules[~S, ~Value, ~E]) -> None
 blind_fate.SessionConfig(object)
     fields source revision
     frozen=True slots=('source', 'revision')
     __init__(self, source: blind_fate.contracts.Source, revision: str) -> None
-blind_fate.Snapshot(Generic)
+blind_fate.Snapshot[~S, ~Value](Generic)
     fields config offset highest_sequence highest_ms state stopped previous
     frozen=True slots=('config', 'offset', 'highest_sequence', 'highest_ms', 'state', 'stopped', 'previous')
     __init__(self, config: blind_fate.contracts.SessionConfig, offset: int, highest_sequence: int | None, highest_ms: int | None, state: ~S, stopped: bool, previous: Optional[blind_fate.contracts.Observation[~Value]]) -> None

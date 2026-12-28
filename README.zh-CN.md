@@ -62,7 +62,7 @@ Blind Fate 是一个 Python 状态内核。具体规则由你的应用决定，�
 
 再试试只把 `> 100` 改成 `>= 100`。这次重放通过了，因为两条读数都大于 100。换成 100 和 101 再测，才看得出那个等号的影响。
 
-用带 SQLite 的 Python 3.12 或 3.13，在仓库根目录运行下面的命令。[演示程序](tests/replay_demo.py)会依次运行这两个实验，无需安装第三方包，退出时自动删除临时存档。
+使用带 SQLite 的 CPython 3.11 至 3.15，在仓库根目录运行下面的命令。[演示程序](tests/replay_demo.py)会依次运行这两个实验，无需安装第三方包，退出时自动删除临时存档。
 
 ```sh
 python -B -X utf8 -m tests.replay_demo
@@ -76,7 +76,9 @@ Blind Fate 采用 [MIT 许可](LICENSE)。目前支持独立模块、SQLite 存�
 
 ## 从安装到恢复
 
-准备带 SQLite 的 Python 3.12 或 3.13。在空虚拟环境中，从仓库根目录执行 `python -m pip install .`。内核和可选运行层只用标准库。
+准备 CPython 3.11 至 3.15。内置日志和只读查询要求 SQLite 3.37.0 或以上。用 `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 查看当前解释器链接的版本。需要 AI 手册、示例和自测时，请使用完整仓库副本。
+
+在仓库外激活一个全新虚拟环境。从单独解压或克隆的源码副本根目录执行 `python -m pip install .`，再运行 `python -m pip check`。本地构建可能留下 `build/` 和 `*.egg-info/` 目录，导致仓库自检失败。内核和运行层只用标准库。
 
 将下面的代码保存为仓库外的 `quickstart.py`，运行 `python quickstart.py`。先由同步会话算出结果，再让独立工作进程处理相同输入并提交。重新打开数据库时，运行层会重放并核对历史。
 
@@ -132,11 +134,13 @@ if __name__ == "__main__":
 
 有效新序号先占用再检查时间。毫秒值可相等。拒绝、失败、跳号、中断及预览都会切断相邻观察。未知值用 `None`。重放使用已保存的解码值，不重新解码或重发事件。独立读取器从旧位置重试可能重复交付。格式 2 不自动改写其他格式。
 
-默认 `Journal` 启动时会重放全部历史，并受 `startup_ms` 时限约束。长历史可显式使用 `CheckpointJournal`，或使用带规则版本的 `VerifiedJournal`。通过 `Runtime.stats().startup_mode` 和 `startup_replay_rows` 检查实际启动路径与重新执行规则的记录数。这些模式仍需读取历史来核对连续性或完整性。
+默认 `Journal` 启动时重放全部历史。历史较长时，未继承 `FullReplay` 的原生规则可用 `CheckpointJournal`。`connect()` 装配的规则会跳过这种检查点。此时可从 `blind_fate.runtime` 导入 `VerifiedJournal`，使用 `Runtime(plugin, path, store_factory=VerifiedJournal)`。短日志首次重开时可能仍需全量重放。已有检查点且重放版本匹配时，运行层逐行读取并核验检查点覆盖的记录，只重放剩余部分。
+
+重开非空的 `VerifiedJournal` 后，`writer.stats().startup_mode` 为 `verified_checkpoint` 表示使用了检查点。缺少检查点或版本变化时为 `full_replay`，`connect()` 无法确定重放版本时为 `verified_fallback`，两种情况都重放全部历史。`startup_replay_rows` 统计实际重放行数，含中断记录。`worker_replacements` 统计成功替换工作进程的次数。`startup_ms` 限制工作进程启动和重放时间，不含宿主开库和检查点核验。详见[检查点与重放](docs/design.md#检查点与重放)。
 
 ## 给现有应用加模块
 
-在需要装配的环境执行 `python -m pip install ./sdk ./sdk/hooks ./sdk/bridge`，再用 `blind-fate-modules list` 查看入口。只写解码器或规则时安装 SDK 即可。只写契约或事件读取插件时安装 hooks 即可。选择名称和代际后才装配，重复或缺失的提供者不会被自动替换。
+在安装用的源码副本根目录执行 `python -m pip install . ./sdk ./sdk/hooks ./sdk/bridge`，再运行 `python -m pip check` 和 `blind-fate-modules list` 查看依赖和入口。只写解码器或规则时安装 SDK 即可。只写契约或事件读取插件时安装 hooks 即可。选择名称和代际后才装配，重复或缺失的提供者不会被自动替换。
 
 [可安装示例](examples/report/) 用单独进程读取已提交回执。安装、卸载或停止读取器都不要求改写原程序或数据库。新语义使用新的数据身份和独立的库。操作步骤、失败处理、自测清单见[插件规范](docs/plugins.md)。
 
@@ -150,4 +154,4 @@ if __name__ == "__main__":
 
 ## 参与维护
 
-从根目录执行 `python -m pip install -r requirements-dev.txt`，再运行 `python -B -X utf8 -m tools.verify`。先用失败测试复现问题，检查[依赖图](docs/CODEGRAPH.md)、签名与[版本规则](docs/design.md)，再提交修复。用 `python -B -S -m tools.bench` 复测本机吞吐。
+使用干净的工作副本，在仓库外单独创建并激活开发环境。从工作副本根目录执行 `python -m pip install -r requirements-dev.txt`，再运行 `python -B -X utf8 -m tools.verify`。先用失败测试复现问题，检查[依赖图](docs/CODEGRAPH.md)、签名与[版本规则](docs/design.md)，再提交修复。用 `python -B -S -m tools.bench` 复测本机吞吐。

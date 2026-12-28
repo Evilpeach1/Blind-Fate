@@ -4,6 +4,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, fields, is_dataclass
 from decimal import Decimal
 from re import fullmatch
+from types import MemberDescriptorType
+from typing import TypeAlias
 
 from .limits import (
     CODE_PATTERN,
@@ -108,7 +110,7 @@ class ValueLimitError(InvalidError):
         super().__init__(str(violation))
 
 
-type Projection = Callable[[object], tuple[tuple[str, object], ...] | None] | None
+Projection: TypeAlias = Callable[[object], tuple[tuple[str, object], ...] | None] | None
 
 
 def natural(value: object) -> bool:
@@ -133,6 +135,28 @@ def check_notes(notes: tuple[str, ...], *, reserved: int = 0) -> None:
         raise InvalidError("invalid_notes")
 
 
+def _check_slots(cls: type[object], names: tuple[str, ...]) -> None:
+    namespace = vars(cls)
+    slots = namespace.get("__slots__")
+    # CPython 3.14+ uses an ordered name-to-doc mapping for documented dataclass fields.
+    if type(slots) is not tuple and type(slots) is not dict:
+        raise InvalidError("hidden_storage")
+    if tuple(slots) != names:
+        raise InvalidError("hidden_storage")
+    # Reassigning __slots__ cannot remove storage. Each CPython slot holds one object reference.
+    size = object.__basicsize__ + len(names) * tuple.__itemsize__
+    if cls.__dictoffset__ or cls.__weakrefoffset__ or cls.__basicsize__ != size:
+        raise InvalidError("hidden_storage")
+    for name in names:
+        descriptor = namespace.get(name)
+        if (
+            type(descriptor) is not MemberDescriptorType
+            or descriptor.__objclass__ is not cls
+            or descriptor.__name__ != name
+        ):
+            raise InvalidError("hidden_storage")
+
+
 def record_fields(cls: type[object], *, init: bool = False) -> tuple[str, ...]:
     if (
         not isinstance(cls, type)
@@ -141,19 +165,21 @@ def record_fields(cls: type[object], *, init: bool = False) -> tuple[str, ...]:
         or not vars(cls)["__dataclass_params__"].frozen
     ):
         raise InvalidError("opaque_value")
-    # CPython 3.12/3.13 generate dataclass equality in a synthetic code object.
-    equality = vars(cls).get("__eq__")
+    # A dynamic module and dataclasses can share the same synthetic filename.
+    # Compare with the equality generator on the running interpreter.
+    generated = vars(ValueUsage)["__eq__"]
+    equality = vars(cls).get("__eq__", generated)
     if (
-        equality is not None
-        and getattr(getattr(equality, "__code__", None), "co_filename", None) != "<string>"
+        type(equality) is not type(generated)
+        or equality.__code__.co_filename != generated.__code__.co_filename
+        or equality.__code__.co_qualname != generated.__code__.co_qualname
     ):
         raise InvalidError("custom_equality")
     attributes = fields(cls)
     if init and any(not field.init for field in attributes):
         raise InvalidError("non_init_fields")
     names = tuple(f.name for f in attributes)
-    if vars(cls).get("__slots__") != names or cls.__dictoffset__:
-        raise InvalidError("hidden_storage")
+    _check_slots(cls, names)
     return names
 
 

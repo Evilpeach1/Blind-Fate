@@ -25,8 +25,7 @@ def _validate(hook: pluggy.HookImpl) -> None:
         raise ModuleError("invalid_signature", hook.plugin_name, "result")
     if hook.opts["specname"] is not None:
         raise ModuleError("invalid_signature", hook.plugin_name, "specname")
-    if not hook.wrapper and not hook.hookwrapper:
-        synchronous(hook.function, len(hook.argnames))
+    synchronous(hook.function, len(hook.argnames), wrapper=hook.wrapper or hook.hookwrapper)
 
 
 def load(name: str, *, distribution: str | None = None) -> pluggy.PluginManager:

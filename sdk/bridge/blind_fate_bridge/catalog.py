@@ -3,7 +3,7 @@
 import sys
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution, EntryPoint, distributions
-from inspect import isasyncgenfunction, iscoroutinefunction, isfunction, isgeneratorfunction, signature
+from inspect import isfunction
 from logging import getLogger
 from operator import attrgetter
 from os.path import abspath, normcase
@@ -26,16 +26,17 @@ def identifier(value: str) -> str:
     return value
 
 
-def synchronous(fn: object, arity: int) -> None:
+def synchronous(
+    fn: object, arity: int, *, wrapper: bool = False, owner: object = None, name: str = ""
+) -> None:
+    from blind_fate.validation import bind_arguments, is_synchronous
+
     if not callable(fn):
         raise ModuleError("not_callable")
-    if any(
-        iscoroutinefunction(obj) or isgeneratorfunction(obj) or isasyncgenfunction(obj)
-        for obj in (fn, type(fn).__call__)
-    ):
+    if not is_synchronous(fn, owner, name, allow_generator=wrapper):
         raise ModuleError("synchronous_required")
     try:
-        signature(fn).bind(*([None] * arity))
+        bind_arguments(fn, *([None] * arity))
     except (TypeError, ValueError):
         raise ModuleError("invalid_signature") from None
 

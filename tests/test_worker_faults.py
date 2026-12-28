@@ -292,6 +292,42 @@ class RealWorkerCloseTests(TestCase):
 
 
 class WorkerFaults(TestCase):
+    def test_late_parent_exit_does_not_interrupt_worker_cleanup(self):
+        port, control = Mock(), Mock()
+        port.recv_bytes.side_effect = EOFError
+        with (
+            patch.object(worker_module, "Thread") as thread,
+            patch.object(worker_module, "parent_process") as parent,
+            patch.object(worker_module, "os") as system,
+        ):
+            worker_module.serve(port, control, Plugin(CONFIG, read, Counter()), Limits().values)
+            port.close.assert_called_once_with()
+            control.close.assert_called_once_with()
+            thread.return_value.start.assert_called_once_with()
+            # Delay the monitor until EOF has already returned control to multiprocessing.
+            watcher = thread.call_args.kwargs
+            watcher["target"](*watcher.get("args", ()))
+            parent.return_value.join.assert_called_once_with()
+            system._exit.assert_not_called()
+
+    def test_parent_exit_stops_active_worker(self):
+        def run_monitor():
+            watcher = thread.call_args.kwargs
+            watcher["target"](*watcher.get("args", ()))
+
+        with (
+            patch.object(worker_module, "Thread") as thread,
+            patch.object(worker_module, "parent_process") as parent,
+            patch.object(worker_module, "os") as system,
+        ):
+            thread.return_value.start.side_effect = run_monitor
+            system._exit.side_effect = SystemExit(79)
+            with self.assertRaises(SystemExit) as stopped:
+                worker_module.serve(Mock(), Mock(), Plugin(CONFIG, read, Counter()), Limits().values)
+            parent.return_value.join.assert_called_once_with()
+            system._exit.assert_called_once_with(79)
+            self.assertEqual(stopped.exception.code, 79)
+
     def test_second_monitor_start_failure_cleans_started_resources(self):
         context = get_context("spawn")
         ports, processes, monitors = [], [], []

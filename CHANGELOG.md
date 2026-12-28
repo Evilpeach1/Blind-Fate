@@ -2,8 +2,26 @@
 
 ## Unreleased
 
-- Restore checkpoint cache state when an append transaction fails, including SQLite COMMIT failures, so retries and reopened journals agree.
+### Package versions in this checkout
 
+- `blind-fate` 0.4.4 shares synchronous signature validation between sessions and the bridge. The SQLite format remains 2.
+- `blind-fate-sdk` 2.0.1 and `blind-fate-hooks` 1.1.1 extend interpreter metadata without changing module generations.
+- `blind-fate-bridge` 2.1.1 requires `blind-fate>=0.4.4,<0.5` for the shared validator. Metadata queries still run without loading the kernel.
+
+### Changes
+
+- Support CPython 3.11 through 3.15 across the release packages and example, including metadata, tooling and CI. Replace Python 3.12-only type-alias syntax without changing interfaces or persisted data.
+- Check journal replay, append and downgrade across Python minor versions against canonical history, events and snapshots.
+- Run strict type checks against the active Python minor version, including the annotation APIs added in Python 3.14. Keep assertions enabled in verification subprocesses and check the complete package upgrade and rollback result.
+- Record existing generic parameter order and method binding in API snapshots. Compare nested annotations across interpreters without rewriting literals or defaults.
+- Bind plugin parameters and record constructors with deferred annotations on CPython 3.14 and later. Accept documented dataclass fields without storing their documentation.
+- Check the signatures of decorated callbacks, event wrappers and record initializers before use. Reject Pluggy `specname` overrides on contract hooks and custom record equality in dynamically defined modules.
+- Check the underlying callable of a partial and all record construction steps for synchronous execution. Report broken rule attributes at assembly before opening a journal.
+- Keep a late parent exit from interrupting normal worker cleanup. A worker still blocked when its parent exits remains subject to termination.
+- Run the plugin guide in minimal SDK and hooks environments and install the combined template. Check that its decoder and contract agree on the percentage range.
+- Isolate installation checks from the host's Python and pip configuration. Exercise both installed console commands alongside the corresponding Python modules.
+- Run regular and stress tests under separate time limits. Check exact discovery, test completion, coverage data and all mutation targets before accepting a run.
+- Restore checkpoint cache state when an append transaction fails, including SQLite COMMIT failures, so retries and reopened journals agree.
 - Send ready input batches to the worker in one request and validate each bounded reply before receiving the next. Preserve ordered results and all-or-nothing journal commits. Persisted formats and public signatures are unchanged.
 - Monitor each worker execution independently of host validation through a private control pipe. Keep transport deadlines and reject over-deadline results before commit.
 - Recheck queued completion without waiting when the execution monitor resumes across a deadline, avoiding a false timeout after an empty poll without extending the original budget.
@@ -54,4 +72,4 @@ First source baseline for Python 3.12 and 3.13.
 
 ## Verification
 
-- Freeze six public surfaces and check package versions, dependency direction, separate line and branch coverage, mutation detection, installation, removal and replay. Configure CI to exercise Python 3.12 and 3.13 with Pluggy 1.6 and 1.7 on Windows and Ubuntu.
+- Freeze six public surfaces and check package versions, dependency direction, separate line and branch coverage, mutation detection, installation, removal and replay. CI covers CPython 3.11 through 3.15 with Pluggy 1.6 and 1.7 on Windows and Ubuntu.

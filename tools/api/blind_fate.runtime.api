@@ -36,11 +36,11 @@ blind_fate.runtime.Limits(object)
     fields startup_ms request_ms values
     frozen=True slots=('startup_ms', 'request_ms', 'values')
     __init__(self, startup_ms: int = 15000, request_ms: int = 2000, values: blind_fate.values.ValueLimits = ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)) -> None
-blind_fate.runtime.Plugin(Generic)
+blind_fate.runtime.Plugin[~S, ~V, ~E](Generic)
     fields config decode rules records
     frozen=True slots=('config', 'decode', 'rules', 'records')
     __init__(self, config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~V]], rules: blind_fate.contracts.Rules[~S, ~V, ~E], records: tuple[type[object], ...] = ()) -> None
-blind_fate.runtime.Runtime(Generic)
+blind_fate.runtime.Runtime[~S, ~V, ~E](Generic)
     __enter__(self) -> Self
     __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: traceback | None) -> None
     __init__(self, plugin: blind_fate.runtime.contracts.Plugin[~S, ~V, ~E], path: pathlib.Path, *, limits: blind_fate.runtime.contracts.Limits = Limits(startup_ms=15000, request_ms=2000, values=ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)), store_factory: collections.abc.Callable[[pathlib.Path, bytes], blind_fate.runtime.contracts.Store] = <class 'blind_fate.runtime.journal.Journal'>)

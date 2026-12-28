@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from inspect import isasyncgenfunction, iscoroutinefunction, isgeneratorfunction, signature
 from threading import Lock
 from typing import Generic, Self
 
@@ -23,6 +22,7 @@ from .contracts import (
 )
 from .recovery import DivergedError, rebuild, restore_position
 from .transition import Position, apply, read
+from .validation import bind_arguments, is_synchronous
 from .values import DEFAULT_VALUES, InvalidError, LimitViolation, ValueLimits, identical, immutable
 
 
@@ -34,16 +34,13 @@ class ClosedError(RuntimeError):
     """会话已停止。"""
 
 
-def _accepts(function: object, n: int) -> None:
+def _accepts(function: object, n: int, owner: object = None, name: str = "") -> None:
     if not callable(function):
         raise InvalidError("not_callable")
-    if any(
-        iscoroutinefunction(method) or isgeneratorfunction(method) or isasyncgenfunction(method)
-        for method in (function, type(function).__call__)
-    ):
+    if not is_synchronous(function, owner, name):
         raise InvalidError("synchronous_value_required")
     try:
-        signature(function).bind(*([None] * n))
+        bind_arguments(function, *([None] * n))
     except (TypeError, ValueError):
         raise InvalidError("plugin_signature") from None
 
@@ -53,8 +50,12 @@ class Session(Generic[S, Value, E]):
     def validate_plugins(decode: Callable[[Sample], Decoded[Value]], rules: Rules[S, Value, E]) -> None:
         """仅验证调用形式，不准备状态、不调用插件。"""
         _accepts(decode, 1)
-        _accepts(getattr(rules, "initial", None), 0)
-        _accepts(getattr(rules, "advance", None), 3)
+        for name, arity in (("initial", 0), ("advance", 3)):
+            try:
+                method = getattr(rules, name, None)
+            except Exception as exc:
+                raise InvalidError("plugin_signature") from exc
+            _accepts(method, arity, rules, name)
 
     def __init__(
         self,

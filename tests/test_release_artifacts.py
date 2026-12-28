@@ -3,14 +3,108 @@
 import base64
 import csv
 import hashlib
+import os
 from copy import deepcopy
 from io import StringIO
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from tools import compat_check
+
+
+class InstalledCommands(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with patch.object(compat_check.venv, "EnvBuilder"):
+            self.env = compat_check.Environment(Path(folder.name), "test host")
+
+    def test_forwarded_pip_ignores_packages_on_the_host_pythonpath(self):
+        root = self.env.path.parent
+        metadata = root / "host" / "foreign-1.0.dist-info" / "METADATA"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text("Metadata-Version: 2.1\nName: foreign\nVersion: 1.0\n", "utf8")
+        isolated = compat_check.Environment(root, "clean install")
+        with patch.dict(os.environ, PYTHONPATH=str(root / "host")):
+            packages = isolated.pip("list", "--no-index", "--format=freeze")
+        self.assertNotIn("foreign==1.0", packages.splitlines())
+
+    def test_missing_launchers_fail_even_when_modules_work(self):
+        with (
+            patch.object(self.env, "install"),
+            patch.object(self.env, "remove"),
+            patch.object(self.env, "execute") as execute,
+            patch.object(compat_check, "unchanged"),
+        ):
+            execute.return_value = '{"offset": 1, "status": "accepted", "notes": [], "events": 2}'
+            with self.subTest(name="events"), self.assertRaisesRegex(AssertionError, "blind-fate-events"):
+                compat_check.install_report(self.env, "0.4", None)
+            execute.return_value = "compatible v1.test"
+            with self.subTest(name="modules"), self.assertRaisesRegex(AssertionError, "blind-fate-modules"):
+                compat_check.check_template(self.env)
+
+    def test_matching_installed_commands_use_only_the_isolated_host(self):
+        for python, command in (
+            ("Scripts/python.exe", "Scripts/blind-fate-modules.exe"),
+            ("bin/python", "bin/blind-fate-modules"),
+        ):
+            self.env.python = self.env.path / python
+            launcher = self.env.path / command
+            launcher.parent.mkdir(parents=True)
+            launcher.touch(mode=0o755)
+            args = ("check", "sensor.percent", "sensor.percent")
+            result = CompletedProcess([], 0, "compatible v1.test\n", "")
+            with (
+                self.subTest(python=python),
+                patch.dict(
+                    os.environ,
+                    PYTHONHOME="external",
+                    PYTHONPATH="external",
+                    PIP_CONFIG_FILE="external",
+                    _PIP_RUNNING_IN_SUBPROCESS="1",
+                    LD_LIBRARY_PATH="runtime",
+                ),
+                patch.object(compat_check.subprocess, "run", return_value=result) as run,
+            ):
+                self.env.command("blind-fate-modules", "blind_fate_bridge.cli", *args)
+                self.env.pip("check")
+                compat_check.wheel(self.env.path, self.env.wheels, self.env.path)
+                module, script, pip, build = run.call_args_list
+                self.assertEqual(
+                    module.args[0],
+                    [self.env.python, "-I", "-B", "-X", "utf8", "-m", "blind_fate_bridge.cli", *args],
+                )
+                self.assertEqual(script.args[0], [launcher, *args])
+                self.assertEqual(script.kwargs["cwd"], self.env.path)
+                excluded = {"PYTHONPATH", "PYTHONHOME", "_PIP_RUNNING_IN_SUBPROCESS"}
+                flags = ("PYTHONUTF8", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE", "PYTHONSAFEPATH")
+                for call in (module, script, pip, build):
+                    env = call.kwargs["env"]
+                    self.assertIsNotNone(env)
+                    self.assertFalse(excluded.intersection(env))
+                    self.assertEqual(env["PIP_CONFIG_FILE"], os.devnull)
+                    self.assertEqual(env["LD_LIBRARY_PATH"], "runtime")
+                    for flag in flags:
+                        self.assertEqual(env[flag], "1")
+
+    def test_wrong_or_failed_launcher_is_rejected(self):
+        launcher = self.env.python.with_name("blind-fate-events" + self.env.python.suffix)
+        launcher.parent.mkdir(parents=True)
+        launcher.touch(mode=0o755)
+        for status, output, error in ((0, "wrong", AssertionError), (1, "report", RuntimeError)):
+            with (
+                self.subTest(status=status),
+                patch.object(self.env, "execute", return_value="report"),
+                patch.object(
+                    compat_check.subprocess, "run", return_value=CompletedProcess([], status, output, "")
+                ),
+                self.assertRaisesRegex(error, "blind-fate-events"),
+            ):
+                self.env.command("blind-fate-events", "blind_fate_bridge.events", "list")
 
 
 class ReleaseArtifacts(TestCase):
@@ -39,7 +133,7 @@ class ReleaseArtifacts(TestCase):
             "name": "demo-pkg",
             "version": "1.0",
             "license": "MIT",
-            "requires-python": ">=3.12,<3.14",
+            "requires-python": ">=3.11,<3.16",
             "dependencies": [
                 "dep_name>=1.0,<2",
                 'Other-Pkg[extra_two,extra-one]>=2; python_version < "3.13"',
@@ -55,7 +149,7 @@ class ReleaseArtifacts(TestCase):
         self.metadata = (
             "Metadata-Version: 2.4\nName: demo-pkg\nVersion: 1.0\n"
             "License-Expression: MIT\nLicense-File: LICENSE\n"
-            "Requires-Python: <3.14, >=3.12\n"
+            "Requires-Python: <3.16, >=3.11\n"
             "Requires-Dist: dep-name (<2, >=1.0)\n"
             "Requires-Dist: other_pkg[extra-one,extra-two] (>=2); python_version < '3.13'\n\n"
         )
@@ -107,7 +201,7 @@ class ReleaseArtifacts(TestCase):
             "Name": "demo-pkg",
             "Version": "1.0",
             "License-Expression": "MIT",
-            "Requires-Python": "<3.14, >=3.12",
+            "Requires-Python": "<3.16, >=3.11",
         }
         for field, value in fields.items():
             line = f"{field}: {value}\n"
@@ -328,9 +422,16 @@ class ReleaseArtifacts(TestCase):
 
     def test_python_constraint_drift_is_rejected(self):
         original = self.metadata
-        for value in ("", ">=3.11", ">=3.12,<3.14\nRequires-Python: >=3.12,<3.14"):
+        for value in (
+            "",
+            ">=3.11",
+            ">=3.10,<3.16",
+            ">=3.11,<3.15",
+            ">=3.11,<3.17",
+            ">=3.11,<3.16\nRequires-Python: >=3.11,<3.16",
+        ):
             with self.subTest(value=value), self.assertRaisesRegex(AssertionError, "Requires-Python"):
-                self.metadata = original.replace("<3.14, >=3.12", value)
+                self.metadata = original.replace("<3.16, >=3.11", value)
                 self.write_wheel()
                 self.check_wheel()
 

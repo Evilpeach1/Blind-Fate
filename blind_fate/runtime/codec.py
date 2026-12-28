@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, fields, is_dataclass
 from decimal import Context, Decimal
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypeAlias, TypeVar
 
 from blind_fate import (
     Decoded,
@@ -26,7 +26,8 @@ from blind_fate.validation import validate_record
 
 from .contracts import DEFAULT_VALUES, FormatError
 
-type Layout = tuple[str, tuple[str, ...]]
+Layout: TypeAlias = tuple[str, tuple[str, ...]]
+T = TypeVar("T")
 
 # 存储格式 2 的字段规范：类型标识 = "blind_fate.<类名>"，键名 = Python 字段名，顺序 = 本表（即声明顺序）。
 # 修改此表、字段名或顺序都必须升级 SQLite 文件格式；没有历史别名映射。
@@ -137,7 +138,7 @@ class Codec:
             raise FormatError("record_too_large")
         return data
 
-    def decode[T](self, data: bytes, expected: type[T]) -> T:
+    def decode(self, data: bytes, expected: type[T]) -> T:
         try:
             if type(data) is not bytes or len(data) > MAX_RECORD_BYTES:
                 raise FormatError("invalid_length")

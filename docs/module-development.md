@@ -52,7 +52,7 @@ SDK types are dependency-light extension contracts. Bridge discovery validates p
 
 These steps apply to additions inside this repository. Independently packaged providers follow [the plugin guide](plugins.md).
 
-1. Register each new production module and its allowed dependencies in `tools/codegraph.py` (`EDGES`) for kernel modules, `tools/hostgraph.py` (`HOST`) for runtime modules, or `tools/sdkgraph.py` (`SDK`) for SDK, hooks, and bridge modules. Standard-library imports are also restricted by `codegraph.LIB`, `hostgraph.BASE` and `EXTRA`, or the module's `sdkgraph.SDK` entry. Review any necessary allowlist changes against the package boundaries.
+1. Register each new production module and its allowed dependencies in `tools/codegraph.py` (`EDGES`) for kernel modules, `tools/hostgraph.py` (`HOST`) for runtime modules, or `tools/sdkgraph.py` (`SDK`) for SDK, hooks, and bridge modules. For standard-library imports, check `codegraph.LIB` and the per-module names in `codegraph.IMPORTS`, `hostgraph.BASE` and `EXTRA`, or the module's `sdkgraph.SDK` entry. Keep an individual module's extra imports scoped to that module.
 2. For new directories or file paths outside existing patterns, update `codegraph.DIRECTORIES`, `allowed_path`, and the applicable `ROOT_FILES`, `DOCS`, or `TOOLS` sets as needed. Directory registration alone does not permit its files.
 3. Regenerate `docs/CODEGRAPH.md` with `python -B -m tools.codegraph`, inspect the generated diff, then run `python -B -m tools.codegraph --check` alongside the relevant verification steps below. Keep layout, dependency, and cycle checks enabled when updating registrations.
 

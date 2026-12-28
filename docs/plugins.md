@@ -5,9 +5,9 @@
 把下面整段连同本仓库一起交给 AI。AI 必须先读取本节之后的完整规范、`docs/design.md`、相关 `tools/api/*.api` 和 `examples/report/`，再写代码。仓库规范优先于 AI 自己的猜测。
 
 ```text
-你是 Blind Fate 模块维护工程师。先逐字阅读仓库中的 docs/plugins.md、docs/design.md、相关 tools/api/*.api、sdk/blind_fate_sdk/v2.py、sdk/hooks/blind_fate_hooks/v1.py 和 examples/report/。不要先写代码。
+你是 Blind Fate 模块维护工程师。先逐字阅读仓库中的 docs/plugins.md、docs/design.md、相关 tools/api/*.api、sdk/blind_fate_sdk/v2.py、sdk/hooks/blind_fate_hooks/v1.py、sdk/hooks/blind_fate_hooks/events.py 和 examples/report/。不要先写代码。
 
-实现外部模块时，只依赖 blind-fate-sdk>=2,<3，契约或事件插件只依赖 blind-fate-hooks>=1.1,<2。禁止依赖 blind-fate、blind-fate-bridge、内核私有模块或测试辅助代码。严格使用规范冻结的入口组、公开类型、字段名和函数签名，不发明别名、旧字段或兼容层。
+先确定交付哪些能力。独立计算模块只依赖 blind-fate-sdk>=2,<3，独立契约或事件插件只依赖 blind-fate-hooks>=1.1,<2。组合包声明实际使用的两项依赖。把计算入口和钩子入口放在各自的模块中，共用的包初始化代码不导入任何可选依赖。分别在最小环境实际导入入口并调用，组合包还要在独立宿主环境装配和重放。禁止依赖 blind-fate、blind-fate-bridge、内核私有模块或测试辅助代码。严格使用规范冻结的入口组、公开类型、字段名和函数签名，不发明别名、旧字段或兼容层。
 
 decoder、ruleset 工厂必须是顶层同步无参函数。contract 入口加载实现 get_contract(schema) 钩子的模块或对象，钩子返回 Contract。计算工厂、解码器、规则以及契约解析和校验代码必须保持确定性，禁止读取时钟、随机数、环境变量、文件、网络或设备，禁止可变全局状态、线程、协程和生成器。decoder 对缺测、明确非法和真实故障分别使用 Reading(None, notes)、RejectError 和原样异常。ruleset 必须确定性运行，处理 previous 为 None，返回 Update，保持状态类型不变，events 和 notes 使用 tuple。Contract.accepts(value) 必须是顶层同步纯函数并返回严格 bool。
 
@@ -17,21 +17,25 @@ decoder、ruleset 工厂必须是顶层同步无参函数。contract 入口加�
 
 自定义记录必须使用 dataclass(frozen=True, slots=True)，直接继承 object，字段全部参与初始化。禁止 bytes、float、dict、list、set、路径、句柄和自定义相等方法。记录类名、字段名和顺序属于持久化接口，结构变化必须新建 schema 和记录类型，不能修改旧 schema 或自动迁移。事件插件只能读取已提交 Result，不能影响写入者。
 
-完成后补充 tests，覆盖缺测、拒绝、故障、确定性、重放、跳号、值预算、事件隔离、安装卸载不变性和错误注册。工作顺序必须是：先列出读过的文件和冻结接口，再写实现和测试，然后运行模块测试、python -B -X utf8 -m tools.interface、python -B -X utf8 -m tools.compat_check 和完整 verify。门禁失败时修复根因，不能删断言、放宽检查或添加 noqa/type: ignore。最后报告改动文件、测试命令、真实输出、未验证事项和已知边界。不要声称完美或兼容未验证的版本。
+先列出读过的文件和冻结接口，再写实现和测试，按文末清单在独立环境安装并测试自己的模块。仓库自检不会自动覆盖外部插件。在仓库外单独激活开发环境，从 Blind Fate 干净工作副本根目录依次运行 python -m pip install -r requirements-dev.txt、python -B -X utf8 -m tools.interface、python -B -X utf8 -m tools.compat_check 和 python -B -X utf8 -m tools.verify。门禁失败时修复根因，不能删断言、放宽检查或添加 noqa/type: ignore。最后报告改动文件、测试命令、真实输出、未验证事项和已知边界。不要声称完美或兼容未验证的版本。
 ```
 
 使用 SQLite 保存结果的应用可以单独增加报表、统计和导出功能。原应用照常运行。事件插件由独立读取命令在单独进程中运行，按提交顺序读取结果。安装包本身不会启用插件。
 
 ## 试运行报表
 
-在项目根目录打开 PowerShell。以下命令新建一个独立的 Python 环境，将[报表插件](../examples/report/)和读取结果所需的包安装到该环境。无需在原应用中安装它们。
+在 Blind Fate 根目录打开 PowerShell。以下命令在临时目录创建独立环境，从副本安装[报表插件](../examples/report/)和所需的包。构建文件留在临时目录，原应用不受影响。
 
 ```powershell
 $folder = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N"))
 python -m venv $folder
 $python = Join-Path $folder "Scripts/python.exe"
 $events = Join-Path $folder "Scripts/blind-fate-events.exe"
-& $python -m pip install . ./sdk ./sdk/hooks ./sdk/bridge ./examples/report
+$source = Join-Path $folder "source"
+New-Item -ItemType Directory -Path $source | Out-Null
+Copy-Item -LiteralPath README.md, LICENSE, pyproject.toml, blind_fate, sdk, examples -Destination $source -Recurse
+& $python -m pip install $source "$source/sdk" "$source/sdk/hooks" "$source/sdk/bridge" "$source/examples/report"
+& $python -m pip check
 & $events list
 ```
 
@@ -39,7 +43,7 @@ $events = Join-Path $folder "Scripts/blind-fate-events.exe"
 
 ```powershell
 $db = Join-Path $folder "sensor.db"
-& $python -c "from pathlib import Path; from tests.sensor import demo; import sys; demo(Path(sys.argv[1]))" $db
+& $python -B -X utf8 -c "from pathlib import Path; from tests.sensor import demo; import sys; demo(Path(sys.argv[1]))" $db
 & $events run report $db --after 0
 ```
 
@@ -72,6 +76,7 @@ report = "blind_fate_summary"
 ```python
 from blind_fate_hooks.events import hookimpl
 
+
 @hookimpl
 def after_commit(result):
     print(result.entry.offset, result.status, len(result.events))
@@ -95,16 +100,32 @@ def after_commit(result):
 
 ### 命名和版本
 
+同一个模块要在 CPython 3.11 至 3.15 上使用时，按最低版本的语法编写。仅供类型检查的名字应写成字符串注解，或在模块开头使用 `from __future__ import annotations`。Pluggy 1.6 注册钩子时也会检查签名。注解里不要调用函数或执行外部操作。给泛型返回值标注类型时，使用 `reading: Reading[int] = Reading(7)`，避免依赖解释器给冻结实例写入额外类型信息。
+
+使用装饰器时，声明的签名与实际接收参数的包装函数必须都能接收规定的调用。`functools.wraps` 公开的每一层、绑定方法、`partial` 和 `partialmethod` 的原始目标都须符合同步要求。记录的构造和初始化校验也必须同步完成。普通函数若在内部返回协程，装配时未必能识别，模块测试须直接核对返回值。
+
 | 项目 | 示例及约束 |
 | --- | --- |
 | 发行包 | `blind-fate-sensor`，小写连字符，单独使用语义化版本。先确认包名与导入名不冲突。 |
 | 导入名 | `blind_fate_sensor`，使用 snake_case。工厂、记录、校验函数和规则类放在可导入的模块顶层，避免依赖主脚本。 |
-| 入口 | `sensor.level`，完整匹配 `[a-z][a-z0-9._-]{0,63}`。名称发布后冻结。 |
-| 数据契约 | `sensor.level.v1`。契约入口名必须等于 schema。数据语义改变时另开 schema，不改已有行为。 |
+| 入口 | `sensor.percent`，完整匹配 `[a-z][a-z0-9._-]{0,63}`。名称发布后冻结。 |
+| 数据契约 | `sensor.percent.v1`。契约入口名必须等于 schema。数据语义改变时另开 schema，不改已有行为。 |
 | revision | 如 `v1`，与入口同样使用小写字母起头的代码。规则或数据含义变化时修改，等价优化可保持。 |
 | 接口代际 | SDK v2 定义解码器和规则，hooks v1 定义两种钩子。发行包升级不能代替代际、schema 或 revision 的选择。 |
 
-独立项目最小目录为 `pyproject.toml`、`blind_fate_sensor/__init__.py`、`blind_fate_sensor/py.typed`、一屏 README 和 `tests/`。组件只依赖所需的契约包，不能依赖内核或桥接实现。下面是组合包模板。只提供解码器和规则时去掉 hooks 依赖和契约入口，单独提供契约时只保留 hooks 依赖和契约入口。TOML 中含点号的入口名要加引号。
+### 按能力选择模板
+
+下面的模块读取 0 到 100 的整数百分比，连续读数产生差值事件。先在独立项目中创建 `pyproject.toml`、`blind_fate_sensor/__init__.py` 和空文件 `blind_fate_sensor/py.typed`。按表选择源码和配置，保持源码里的导入不变。发布前补齐一屏 README 和 `tests/`。
+
+| 交付内容 | 在包内另建 | `dependencies` | 保留的入口组 |
+| --- | --- | --- | --- |
+| 解码器和规则 | `compute.py` | `["blind-fate-sdk>=2,<3"]` | `blind_fate.decoder.v2`、`blind_fate.rules.v2` |
+| 契约 | `contract.py` | `["blind-fate-hooks>=1.1,<2"]` | `blind_fate.contract.v1` |
+| 组合包 | `compute.py` 和 `contract.py` | 使用下方原文 | 全部三个 |
+
+下面是组合包的完整配置。只交付部分能力时，按表替换 `dependencies`，删除未使用的整个入口组及其条目。入口名中的点号需用引号保护。单独测试计算模块无需安装契约。宿主调用 `connect` 时，需要为同一 schema 安装恰好一个契约提供者。若分开发行计算和契约，分别选用唯一的发行名、导入包名和目录，更新对应的 TOML 路径，保留相同的 schema。
+
+#### `pyproject.toml`
 
 ```toml
 [build-system]
@@ -114,17 +135,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "blind-fate-sensor"
 version = "0.1.0"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.11,<3.16"
 dependencies = ["blind-fate-sdk>=2,<3", "blind-fate-hooks>=1.1,<2"]
 
 [project.entry-points."blind_fate.decoder.v2"]
-"sensor.level" = "blind_fate_sensor:decoder"
+"sensor.percent" = "blind_fate_sensor.compute:decoder"
 
 [project.entry-points."blind_fate.rules.v2"]
-"sensor.level" = "blind_fate_sensor:ruleset"
+"sensor.percent" = "blind_fate_sensor.compute:ruleset"
 
 [project.entry-points."blind_fate.contract.v1"]
-"sensor.level.v1" = "blind_fate_sensor"
+"sensor.percent.v1" = "blind_fate_sensor.contract"
 
 [tool.setuptools]
 packages = ["blind_fate_sensor"]
@@ -133,22 +154,35 @@ packages = ["blind_fate_sensor"]
 blind_fate_sensor = ["py.typed"]
 ```
 
-将以下内容保存为 `blind_fate_sensor/__init__.py`。模板和仓库示例使用相同入口，请分别安装到不同环境，避免注册歧义。
+#### `blind_fate_sensor/__init__.py`
 
 ```python
-from blind_fate_hooks.v1 import Contract, hookimpl
-from blind_fate_sdk.v2 import Decoder, Reading, RejectError, Ruleset, Update
-
-SCHEMA = "sensor.level.v1"
+SCHEMA = "sensor.percent.v1"
 
 
 def accepts(value):
     return type(value) is int and 0 <= value <= 100
+```
+
+#### `blind_fate_sensor/contract.py`
+
+```python
+from blind_fate_hooks.v1 import Contract, hookimpl
+
+from . import SCHEMA, accepts
 
 
 @hookimpl
 def get_contract(schema):
     return Contract(schema=SCHEMA, accepts=accepts)
+```
+
+#### `blind_fate_sensor/compute.py`
+
+```python
+from blind_fate_sdk.v2 import Decoder, Reading, RejectError, Ruleset, Update
+
+from . import SCHEMA, accepts
 
 
 def decode(frame):
@@ -156,7 +190,10 @@ def decode(frame):
         return Reading(None, ("missing",))
     if len(frame.content) > 3 or not frame.content.isdigit():
         raise RejectError
-    return Reading(int(frame.content))
+    value = int(frame.content)
+    if not accepts(value):
+        raise RejectError
+    return Reading(value)
 
 
 class Level:
@@ -195,11 +232,20 @@ def ruleset():
 
 ### 在宿主中选择
 
-在示例环境中执行 `blind-fate-modules check sensor.level sensor.level`。查询 `query("decoder", "sensor.level", api=2)` 仅读元数据。显式调用 `connect(source, decoder="sensor.level", rules="sensor.level")` 得到 `Plugin`，随后才交给 `Runtime(plugin, path)`。新语义另选路径。未选择的模块不会执行。宿主自定义存储应使用 `Store`、`BatchStore`、`CheckpointStore` 或 `VerifiedStore`，按[检查点约定](design.md#检查点与重放)实现事务与恢复。
+激活已安装桥接层的宿主环境。假设宿主项目与组合模板目录 `blind-fate-sensor` 同级，从宿主项目目录执行以下命令。不要把插件源码目录加入宿主的 `sys.path`，否则本地构建元数据和已安装的入口可能被重复发现，触发 `ambiguous_module`。
+
+```sh
+python -m pip install ../blind-fate-sensor
+python -m pip check
+blind-fate-modules query decoder sensor.percent
+blind-fate-modules check sensor.percent sensor.percent
+```
+
+`query` 仅读元数据，应显示 `blind-fate-sensor`。`check` 实际装配并检查所选模块。仓库报表示例使用独立的 `sensor.level` 入口。宿主显式调用 `connect(source, decoder="sensor.percent", rules="sensor.percent")` 得到 `Plugin`，随后交给 `Runtime(plugin, path)`。新语义另选路径。未选择的模块不会执行。宿主自定义存储应使用 `Store`、`BatchStore`、`CheckpointStore` 或 `VerifiedStore`，按[检查点约定](design.md#检查点与重放)实现事务与恢复。
 
 ### 发布前自测清单
 
-安装[组合示例](../examples/report/)后，在仓库根目录运行 `python -B -m unittest discover -s examples/report/tests`。完整安装与回退检查使用 `python -B -X utf8 -m tools.compat_check`。外部模块作者需在自己的项目中覆盖下列场景。
+按[试运行报表](#试运行报表)安装后，在 Blind Fate 根目录执行 `& $python -B -m unittest discover -s examples/report/tests`。仓库的安装与回退检查使用开发环境中的 `python -B -X utf8 -m tools.compat_check`。外部模块作者需在自己的项目中覆盖下列场景。
 
 1. 在仅安装发行包声明依赖的干净环境中导入各入口，并调用计算工厂。仅依赖 SDK 的独立计算包，以及仅依赖 hooks 的独立契约或事件包，应分别验证对应最小依赖环境。组合包允许同时安装 SDK 与 hooks，不要求其共享模块在缺少已声明依赖时可导入。
 2. 分别测试缺测、明确拒绝、真实故障，核对解码结果和异常类型。

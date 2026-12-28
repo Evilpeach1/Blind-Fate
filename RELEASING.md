@@ -6,10 +6,10 @@ The repository contains four formal distributions with independent versions. The
 
 | Distribution | Project directory | Current version | Artifact directory |
 | --- | --- | --- | --- |
-| blind-fate | `.` | 0.4.3 | `blind-fate/` |
-| blind-fate-sdk | `sdk/` | 2.0.0 | `blind-fate-sdk/` |
-| blind-fate-hooks | `sdk/hooks/` | 1.1.0 | `blind-fate-hooks/` |
-| blind-fate-bridge | `sdk/bridge/` | 2.1.0 | `blind-fate-bridge/` |
+| blind-fate | `.` | 0.4.4 | `blind-fate/` |
+| blind-fate-sdk | `sdk/` | 2.0.1 | `blind-fate-sdk/` |
+| blind-fate-hooks | `sdk/hooks/` | 1.1.1 | `blind-fate-hooks/` |
+| blind-fate-bridge | `sdk/bridge/` | 2.1.1 | `blind-fate-bridge/` |
 
 Only changed packages receive a version bump. Build and validate all four packages together to check their compatibility. Upload only the packages selected for release whose versions have never been published. An unchanged package may already have its current version on PyPI and must remain excluded from upload.
 
@@ -19,7 +19,7 @@ Only changed packages receive a version bump. Build and validate all four packag
 
 1. Update each changed package's version in its `pyproject.toml` and the corresponding package's `__init__.py` (`__version__`). Update its changelog, the version table above, the [design compatibility table](docs/design.md), and affected dependency constraints. When intentionally changing dependency ranges, synchronize the `PROJECTS` baseline in `tools/sdkgraph.py` with the reviewed declarations. Review public API snapshots. Change a snapshot only for a deliberate, documented contract change with compatibility tests. Check package ownership and the [version and release rules](docs/design.md#版本与发布规则).
 2. Confirm that all four projects declare `license = "MIT"` and `license-files = ["LICENSE"]`. Each project's `LICENSE` must contain the complete root license text with identical bytes.
-3. Use Python 3.12 or 3.13 and a development environment outside the checkout. Install verification and release tools there. `build` and `twine` are development/release tools and do not belong in any package's runtime dependencies.
+3. Use CPython 3.11 through 3.15 and a development environment outside the checkout. Install verification and release tools there. `build` and `twine` are development/release tools and do not belong in any package's runtime dependencies.
 
    ```powershell
    python -m pip install -r requirements-dev.txt
@@ -94,7 +94,7 @@ Before approving these exact files for upload, complete the following checks and
 
 ## Tag and publish the approved subset
 
-Create annotated tags that identify the verified commit and the package/version being released. A core tag can use `v0.4.3`. Use unambiguous package-qualified tags for independently released SDK, hooks, or bridge versions, and record the mapping in the release notes.
+Create annotated tags that identify the verified commit and the package/version being released. A core tag can use `v0.4.4`. Use unambiguous package-qualified tags for independently released SDK, hooks, or bridge versions, and record the mapping in the release notes.
 
 Publish only after tags, source metadata, final artifact metadata, and the release notes agree. Prefer trusted publishing over long-lived tokens. Upload the exact approved wheel and sdist paths for each selected distribution. When companion releases are needed, publish dependencies before bridge. Attach the approved artifacts and checksums to the release page.
 

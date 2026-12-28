@@ -1,10 +1,13 @@
 import ast
 import sys
 from contextlib import redirect_stdout
+from inspect import get_annotations
 from io import StringIO
 from pathlib import Path
 from shutil import copyfile, copytree
 from tempfile import TemporaryDirectory
+from types import ModuleType
+from typing import Generic, Literal, TypeVar
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -50,7 +53,7 @@ class Architecture(TestCase):
             "license": "MIT",
             "authors": [{"name": "Owner"}],
             "urls": {"Repository": "https://example.invalid/project"},
-            "classifiers": ["Programming Language :: Python :: 3 :: Only"],
+            "classifiers": sorted(sdkgraph.PYTHON_CLASSIFIERS),
         }
         sdkgraph.check_metadata("package", project)
         for field in project:
@@ -60,6 +63,12 @@ class Architecture(TestCase):
         invalid = dict(project, license="Apache-2.0")
         with self.assertRaisesRegex(ValueError, "does not match"):
             sdkgraph.check_metadata("package", invalid)
+        for labels in (
+            project["classifiers"][:-1],
+            project["classifiers"] + ["Programming Language :: Python :: 3.10"],
+        ):
+            with self.subTest(labels=labels), self.assertRaisesRegex(ValueError, "Python classifiers"):
+                sdkgraph.check_metadata("package", dict(project, classifiers=labels))
 
     def test_error_codes_must_be_documented(self):
         codes = codegraph.error_codes(ROOT)
@@ -348,6 +357,175 @@ class Architecture(TestCase):
         self.assertEqual(len(expected), 6)
         self.assertEqual({row.split()[0] for row in output.getvalue().splitlines()}, expected)
 
+    def test_interface_preserves_calling_conventions_and_defaults(self):
+        def sample(value=3, /, *items, option: str = "~T", **extras) -> int:
+            return value
+
+        self.assertEqual(
+            interface.format_signature(sample),
+            "(value=3, /, *items, option: str = '~T', **extras) -> int",
+        )
+        self.assertEqual(interface.format_signature(lambda value: value), "(value)")
+
+    def test_interface_checks_generic_and_class_annotations(self):
+        from blind_fate import Decoded, ValueLimitError, runtime
+
+        self.assertIn("value: Optional[~Value]", " ".join(interface.methods(Decoded)))
+        self.assertIn(
+            "    decode(self, data: bytes, expected: type[T]) -> T", interface.methods(runtime.Codec)
+        )
+        with patch.object(ValueLimitError, "__annotations__", {"violation": int}):
+            self.assertTrue(interface.check(ROOT / "tools/api", blind_fate))
+        with patch.object(
+            runtime.Codec.decode, "__annotations__", {"data": bytes, "expected": type[int], "return": int}
+        ):
+            self.assertTrue(interface.check(ROOT / "tools/api", runtime))
+
+    def test_interface_distinguishes_type_variables_from_names_in_literals(self):
+        from blind_fate import Decoded, Entry
+
+        independent = TypeVar("Value")
+        optional = independent | None
+
+        def sample(x: optional[int], y: tuple[independent, Literal["~Value"]]) -> independent | None: ...
+
+        self.assertEqual(
+            interface.format_signature(sample, Decoded),
+            "(x: int | None, y: tuple[Value, typing.Literal['~Value']]) -> Optional[Value]",
+        )
+        for record, field, hint in (
+            (Decoded, "value", optional),
+            (Entry, "decoded", Decoded[independent] | None),
+        ):
+            hints = get_annotations(record.__init__)
+            hints[field] = hint
+            with self.subTest(record=record), patch.object(record.__init__, "__annotations__", hints):
+                self.assertTrue(interface.check(ROOT / "tools/api", blind_fate))
+
+    def test_interface_preserves_optional_types_inside_tuples(self):
+        from blind_fate import Decoded
+
+        value = Decoded.__parameters__[0]
+
+        def sample() -> tuple[value | None, ...]: ...
+
+        self.assertEqual(interface.format_signature(sample, Decoded), "() -> tuple[Optional[~Value], ...]")
+
+    def test_interface_freezes_type_parameter_order_and_count(self):
+        from blind_fate import Change, Result
+
+        self.assertFalse(interface.check(ROOT / "tools/api", blind_fate))
+        for cls, parameters in (
+            (Change, Change.__parameters__[::-1]),
+            (Result, (*Result.__parameters__, TypeVar("Extra"))),
+        ):
+            with self.subTest(cls=cls), patch.object(cls, "__parameters__", parameters):
+                self.assertTrue(interface.check(ROOT / "tools/api", blind_fate))
+
+    def test_interface_freezes_type_variable_restrictions(self):
+        def declaration(parameter):
+            class Box(Generic[parameter]):
+                def get(self) -> parameter: ...
+
+            module = ModuleType("example")
+            module.__all__ = ("Box",)
+            module.Box = Box
+            return interface.describe(module)
+
+        versions = [
+            TypeVar("X"),
+            TypeVar("X", bound=int),
+            TypeVar("X", bound=str),
+            TypeVar("X", str, int),
+            TypeVar("X", covariant=True),
+            TypeVar("X", contravariant=True),
+        ]
+        if sys.version_info >= (3, 13):
+            versions.extend((TypeVar("X", default=int), TypeVar("X", default=None)))
+        self.assertEqual(len({tuple(declaration(var)) for var in versions}), len(versions))
+
+    def test_interface_distinguishes_method_bindings(self):
+        from blind_fate import Session
+
+        self.assertFalse(interface.check(ROOT / "tools/api", blind_fate))
+        for key, replacement in (
+            ("accept", staticmethod(Session.accept)),
+            ("resume", staticmethod(Session.resume)),
+            ("validate_plugins", Session.validate_plugins),
+        ):
+            with self.subTest(key=key), patch.object(Session, key, replacement):
+                self.assertTrue(interface.check(ROOT / "tools/api", blind_fate))
+
+    def test_interface_normalizes_the_nested_type_not_its_spelling(self):
+        from blind_fate import Decoded
+
+        element = TypeVar("Element")
+
+        def sample(paths: list[Path], items: Decoded[Path]) -> dict[str, element | None]: ...
+
+        def label(value: Literal["typing.Any", "pathlib._local.Path"]) -> tuple[element | int | None]: ...
+
+        self.assertEqual(
+            interface.format_signature(sample),
+            "(paths: list[pathlib.Path], items: blind_fate.contracts.Decoded[pathlib.Path])"
+            " -> dict[str, Optional[Element]]",
+        )
+        self.assertEqual(
+            interface.format_signature(label),
+            "(value: Literal['typing.Any', 'pathlib._local.Path']) -> tuple[Element | int | None]",
+        )
+
+    def test_interface_keeps_module_paths_in_string_values(self):
+        def label(name: Literal["pluggy._manager.PluginManager"] = "pathlib._local.Path"): ...
+
+        module = ModuleType("example")
+        module.__all__ = ("label",)
+        module.label = label
+        self.assertEqual(
+            interface.describe(module),
+            ["example.label(name: Literal['pluggy._manager.PluginManager'] = 'pathlib._local.Path')"],
+        )
+
+    def test_codec_decode_matches_the_requested_type_without_constraints(self):
+        from blind_fate.runtime import Codec
+
+        hints = get_annotations(Codec.decode)
+        result = hints["return"]
+        self.assertIsInstance(result, TypeVar)
+        self.assertEqual(hints["expected"], type[result])
+        self.assertIsNone(result.__bound__)
+        self.assertEqual(result.__constraints__, ())
+
+    def test_type_alias_declarations_are_static_bindings(self):
+        imports = "from collections.abc import Callable\nfrom typing import TypeAlias\n"
+        for expression in (
+            "tuple[int, ...]",
+            "Callable[[object], tuple[str, int] | None] | None",
+            "Callable[..., int]",
+        ):
+            with self.subTest(expression=expression):
+                inspect_source("values", f"{imports}Value: TypeAlias = {expression}")
+        inspect_source("values", "import typing\nValue: typing.TypeAlias = tuple[int, str]")
+
+    def test_type_aliases_cannot_skip_import_checks(self):
+        for statement in (
+            "Value: TypeAlias = register()",
+            "Value: TypeAlias = tuple[register(), ...]",
+            "Value: TypeAlias = Callable[[register()], int]",
+            "Value: TypeAlias = []",
+            "Value: TypeAlias = {}",
+            "Value: TypeAlias = tuple[[]]",
+            "Value: TypeAlias = (cache := int)",
+            "Value: TypeAlias = registry[key]",
+            "owner.value: TypeAlias = int",
+            "owner[key]: TypeAlias = int",
+            "class C:\n Value: TypeAlias = register()",
+        ):
+            with self.subTest(statement=statement), self.assertRaises(ValueError):
+                inspect_source("values", f"from typing import TypeAlias\n{statement}")
+        with self.assertRaises((SyntaxError, ValueError)):
+            inspect_source("values", "type Value = register()")
+
     def test_inherited_methods_and_exception_constructors_are_frozen(self):
         from blind_fate import runtime
 
@@ -367,6 +545,16 @@ class Architecture(TestCase):
             root = Path(tmp)
             (root / "unused").mkdir()
             with self.assertRaisesRegex(ValueError, "unexpected directory"):
+                codegraph.check_repository(root)
+
+    def test_directory_links_cannot_bypass_repository_checks(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sdk").mkdir()
+            with (
+                patch.object(Path, "is_symlink", return_value=True),
+                self.assertRaisesRegex(ValueError, "unexpected project file: sdk"),
+            ):
                 codegraph.check_repository(root)
 
     def test_document_and_repository_policy(self):
@@ -398,6 +586,93 @@ class Architecture(TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 codegraph.check_file(Path("README.md"), text)
 
+    def test_ci_jobs_run_the_supported_matrix_and_replay_route(self):
+        text = (ROOT / ".github/workflows/verify.yml").read_text("utf8")
+        verify, replay = text.split("replay:")
+        for job, old, new in (
+            ("verify", "windows-latest", "ubuntu-latest"),
+            ("verify", "matrix.os", "matrix.python"),
+            ("verify", '"3.13"', '"3.12"'),
+            ("verify", '"1.6"', '"1.7"'),
+            ("verify", "matrix.python", "matrix.pluggy"),
+            ("verify", "matrix.pluggy", "matrix.python"),
+            ("verify", "actions/checkout", "actions/setup-python"),
+            ("verify", "checkout@v7", "checkout@v1"),
+            ("verify", "timeout-minutes: 40", "timeout-minutes: 1"),
+            ("verify", "timeout-minutes: 40", ""),
+            ("verify", "- run: python -B", "- run: echo python -B"),
+            ("verify", "matrix:", "matrix:\n        exclude: [{python: '3.15'}]"),
+            ("replay", "ubuntu-latest", "windows-latest"),
+            ("replay", "${{ matrix.os }}", "windows-latest"),
+            ("replay", "setup-python", "checkout"),
+            ("replay", "setup-python@v7", "setup-python@v999"),
+            ("replay", "timeout-minutes: 10", "timeout-minutes: 0"),
+            ("replay", "fail-fast: false", "fail-fast: true"),
+            ("replay", "fail-fast: false", ""),
+            ("replay", "fail-fast: false", "fail-fast: invalid"),
+            ("replay", "id: py314", "id: py312"),
+            ("replay", 'python-version: "3.14"', 'python-version: "3.12"'),
+            ("replay", "steps.py312.", "steps.py313."),
+            ("replay", "steps.py314.outputs.python-path", "steps.py314.outputs.python-version"),
+            ("replay", "python -B", "echo python -B"),
+            ("replay", "--interpreters", "--help"),
+            ("replay", "run: >-", "run: |"),
+            ("replay", "run: >-", "if: false\n        run: >-"),
+            ("replay", replay, ""),
+        ):
+            parts = {"verify": verify, "replay": replay}
+            self.assertIn(old, parts[job])
+            parts[job] = parts[job].replace(old, new, 1)
+            with self.subTest(job=job, change=old[:48]), self.assertRaises(ValueError):
+                sdkgraph.check_workflow("replay:".join(parts.values()))
+        spaced = text.replace(", ", ",   ").replace(": ", ":    ").replace(" }}", "}}")
+        sdkgraph.check_workflow(spaced)
+
+    def test_ci_requires_active_triggers_jobs_and_complete_steps(self):
+        text = (ROOT / ".github/workflows/verify.yml").read_text("utf8")
+        sdkgraph.check_workflow(text)
+        checkout = text[
+            text.index("      - uses: actions/checkout") : text.index("      - uses: actions/setup")
+        ]
+        cleanup = text[
+            text.index("      - name: Check for generated files") : text.index("  replay:")
+        ].rstrip()
+        for old, new in (
+            ("push, ", ""),
+            ("pull_request, ", ""),
+            ("[push,", "['\"push\"',"),
+            ('"3.11",', "'\"3.11\"',"),
+            ("on: ", "disabled: "),
+            ("contents: read", "contents: write"),
+            ("fail-fast: false", "fail-fast: true"),
+            ("fail-fast: false", ""),
+            (
+                "- run: python -m pip check",
+                "- name:\n          if: false\n        run: python -m pip check",
+            ),
+            ("jobs:", "defaults:\n  run:\n    shell: echo {0}\njobs:"),
+            ("verify:\n", "verify:\n    'if': false\n"),
+            ("replay:\n", "replay:\n    if: false\n"),
+            ("strategy:", "defaults:\n      run:\n        shell: echo {0}\n    strategy:"),
+            (checkout, ""),
+            ("persist-credentials: false", "persist-credentials: true"),
+            ("with:", "'if': false\n        with:"),
+            ("- run: python -B", "- if: false\n        run: python -B"),
+            ("tools.verify\n", "tools.verify\n        continue-on-error: true\n"),
+            (cleanup, ""),
+            ("shell: bash", "'if': false\n        shell: bash"),
+            ("shell: bash", "shell: echo {0}"),
+            ("run: |", "run: >-"),
+            ("test -z", "echo test -z"),
+            ("--interpreters\n", "--interpreters\n\n"),
+            ("--interpreters\n", "--interpreters\n  "),
+            ('          "${{ steps.py313', '\n          "${{ steps.py313'),
+        ):
+            self.assertIn(old, text)
+            with self.subTest(change=old[:40], replacement=new[:40]), self.assertRaises(ValueError):
+                sdkgraph.check_workflow(text.replace(old, new, 1))
+        sdkgraph.check_workflow(text.replace("name: Verify", "# Verification workflow"))
+
     def test_package_drift_is_rejected(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -406,6 +681,8 @@ class Architecture(TestCase):
                 *ROOT.glob("**/__init__.py"),
                 *ROOT.glob("**/LICENSE"),
                 ROOT / "docs/design.md",
+                ROOT / "docs/plugins.md",
+                ROOT / ".github/workflows/verify.yml",
                 ROOT / "requirements-dev.txt",
             ):
                 target = root / path.relative_to(ROOT)
@@ -414,6 +691,16 @@ class Architecture(TestCase):
             sdkgraph.check_packages(root)
             version = blind_fate.__version__
             for path, old, new in (
+                ("pyproject.toml", 'target-version = "py311"', 'target-version = "py312"'),
+                ("pyproject.toml", 'python_version = "3.11"', 'python_version = "3.12"'),
+                ("pyproject.toml", "strict = true", "strict = false"),
+                ("pyproject.toml", "warn_unreachable = true", "warn_unreachable = false"),
+                ("pyproject.toml", '"sdk","tests/sensor.py"', '"tests/sensor.py"'),
+                ("sdk/hooks/pyproject.toml", ">=3.11,<3.16", ">=3.12,<3.16"),
+                ("examples/report/pyproject.toml", ">=3.11,<3.16", ">=3.11,<3.15"),
+                ("docs/design.md", "3.11 至 3.15", "3.12 至 3.15"),
+                ("docs/plugins.md", ">=3.11,<3.16", ">=3.12,<3.16"),
+                (".github/workflows/verify.yml", "tools.compat_check", "tools.bench"),
                 ("sdk/pyproject.toml", 'license = "MIT"', 'license = "Apache-2.0"'),
                 ("sdk/pyproject.toml", 'license-files = ["LICENSE"]', "license-files = []"),
                 ("LICENSE", "MIT License", "Apache License"),
@@ -422,6 +709,7 @@ class Architecture(TestCase):
                 ("sdk/bridge/LICENSE", "MIT License", "Changed license"),
                 ("sdk/hooks/pyproject.toml", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("sdk/bridge/pyproject.toml", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
+                ("sdk/bridge/pyproject.toml", f"blind-fate>={version},<0.5", "blind-fate>=0.4.3,<0.5"),
                 ("sdk/pyproject.toml", "dependencies = []", 'dependencies = ["pluggy>=1.6,<2"]'),
                 (
                     "sdk/pyproject.toml",

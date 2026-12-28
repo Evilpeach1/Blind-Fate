@@ -119,12 +119,14 @@ def check_decorators(module, node):
             raise ValueError(f"{module}:{node.lineno} registration at import")
 
 
-def check_declaration(module, node):
+def check_declaration(module, node, generics):
     check_decorators(module, node)
     if isinstance(node, ast.ClassDef):
-        if node.keywords or any(isinstance(x, ast.Call) for base in node.bases for x in ast.walk(base)):
+        if node.keywords:
             raise ValueError(f"{module}:{node.lineno} dynamic base")
-        check_bindings(module, node.body)
+        for base in node.bases:
+            check_annotation(module, base)
+        check_bindings(module, node.body, generics.copy())
     else:
         check_annotation(module, node.returns)
         for argument in ast.iter_child_nodes(node.args):
@@ -135,22 +137,64 @@ def check_declaration(module, node):
 
 
 def check_annotation(module, annotation):
-    if annotation is not None and any(isinstance(item, ast.Call) for item in ast.walk(annotation)):
+    if annotation is not None and any(
+        isinstance(item, ast.Call | ast.NamedExpr) for item in ast.walk(annotation)
+    ):
         raise ValueError(f"{module}:{annotation.lineno} executable annotation")
 
 
-def check_assignment(module, node):
-    if isinstance(node, ast.AnnAssign):
-        check_annotation(module, node.annotation)
+def static_type(value, generics):
+    """Allow type names, unions and declarative generic arguments, never arbitrary indexing."""
+    match value:
+        case ast.Name():
+            return True
+        case ast.Constant(value=literal):
+            return literal is None or literal is Ellipsis
+        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+            return static_type(left, generics) and static_type(right, generics)
+        case ast.Subscript(value=ast.Name(id=name), slice=items):
+            args = items.elts if isinstance(items, ast.Tuple) else [items]
+            if name == "Callable" and len(args) == 2 and isinstance(args[0], ast.List):
+                args = [*args[0].elts, args[1]]
+            return name in generics and all(static_type(arg, generics) for arg in args)
+        case _:
+            return False
+
+
+def check_assignment(module, node, generics):
     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
     if not all(isinstance(t, ast.Name) for t in targets):
         raise ValueError(f"{module}:{node.lineno} mutation on import")
-    check_constant(module, node.value)
+    annotation = node.annotation if isinstance(node, ast.AnnAssign) else None
+    check_annotation(module, annotation)
+    if annotation is None or ast.unparse(annotation) not in {"TypeAlias", "typing.TypeAlias"}:
+        check_constant(module, node.value)
+    elif not static_type(node.value, generics):
+        raise ValueError(f"{module}:{node.lineno} expected static type alias")
+    if node.value is not None:
+        generics.difference_update(target.id for target in targets)
 
 
-def check_bindings(module, statements):
+def update_generics(node, generics):
+    for alias in node.names:
+        name = alias.asname or alias.name.partition(".")[0]
+        generics.discard(name)
+        if (
+            isinstance(node, ast.ImportFrom)
+            and not node.level
+            and node.module in {"collections.abc", "typing"}
+            and alias.name == name == "Callable"
+        ):
+            generics.add(name)
+
+
+def check_bindings(module, statements, generics):
+    """Only trust generic subscripts while their standard bindings are in scope."""
     for node in statements:
-        if isinstance(node, ast.Import | ast.ImportFrom | ast.TypeAlias | ast.Pass):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            update_generics(node, generics)
+            continue
+        if isinstance(node, ast.Pass):
             continue
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             continue
@@ -161,9 +205,10 @@ def check_bindings(module, statements):
         ):
             continue
         if isinstance(node, ast.FunctionDef | ast.ClassDef):
-            check_declaration(module, node)
+            check_declaration(module, node, generics)
+            generics.discard(node.name)
         elif isinstance(node, ast.Assign | ast.AnnAssign):
-            check_assignment(module, node)
+            check_assignment(module, node, generics)
         else:
             raise ValueError(f"{module}:{node.lineno} executable statement on import")
 
@@ -202,7 +247,7 @@ def check_member(module, node, owner, name):
 
 
 def check_module(module, tree):
-    check_bindings(module, tree.body)
+    check_bindings(module, tree.body, {"tuple", "type", "list", "dict", "set", "frozenset"})
     text = ast.unparse(tree)
     if DOMAIN.search(text):
         raise ValueError(f"{module}: domain-specific code")

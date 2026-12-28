@@ -59,8 +59,12 @@ def _compose(source: Source, front: Provider, back: Provider) -> Plugin[Any, Any
         raise ModuleError("expected_ruleset")
     if identifier(decoder.schema) != identifier(ruleset.schema):
         raise ModuleError("schema_mismatch")
-    synchronous(getattr(ruleset.rules, "initial", None), 0)
-    synchronous(getattr(ruleset.rules, "advance", None), 3)
+    for name, arity in (("initial", 0), ("advance", 3)):
+        try:
+            method = getattr(ruleset.rules, name, None)
+        except Exception as exc:
+            raise ModuleError("activation_failed", back.name, type(exc).__name__) from None
+        synchronous(method, arity, owner=ruleset.rules, name=name)
     top_level(type(ruleset.rules), "activation_failed")
     classes = _records(decoder.records, ruleset.records)
     identity = ("v1", decoder.schema, _key(front, decoder.revision), _key(back, ruleset.revision))

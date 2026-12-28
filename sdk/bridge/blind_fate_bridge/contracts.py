@@ -16,7 +16,9 @@ def _resolve(schema: str, manager: pluggy.PluginManager) -> Contract:
     if len(implementations) != 1:
         raise ModuleError("missing_contract_hook")
     hook = implementations[0]
-    if hook.wrapper or hook.hookwrapper or hook.tryfirst or hook.trylast or hook.argnames != ("schema",):
+    wrapped = hook.wrapper or hook.hookwrapper
+    ordered = hook.tryfirst or hook.trylast
+    if wrapped or ordered or hook.opts["specname"] is not None or hook.argnames != ("schema",):
         raise ModuleError("unsupported_contract_hook")
     synchronous(hook.function, 1)
     result: list[Any] = calls(schema=schema)

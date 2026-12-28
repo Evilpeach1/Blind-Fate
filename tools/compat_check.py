@@ -7,6 +7,7 @@ Artifact checks target the four formal pure-Python distributions with Metadata
 2.4, Wheel 1.0 and a single py3-none-any tag, without wheel build tags.
 """
 
+import argparse
 import ast
 import base64
 import configparser
@@ -15,12 +16,14 @@ import hashlib
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
 import tokenize
 import tomllib
 import venv
+from contextlib import closing
 from email.parser import BytesParser
 from importlib.metadata import distribution
 from io import StringIO
@@ -28,21 +31,53 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+if __package__:
+    from . import verify
+else:
+    import verify
+
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "examples" / "report"
 PYTHON = Path(sys.executable)
 PIP = ("-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir")
 
 
-def run(folder, python, *args):
-    command = [python, "-I", "-B", "-X", "utf8", *args]
+def invoke(folder, command):
+    # Launchers and pip's build and --python children do not inherit interpreter flags.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith(("PYTHON", "PIP_", "_PIP_"))
+    }
+    env.update(
+        PIP_CONFIG_FILE=os.devnull,
+        PYTHONNOUSERSITE="1",
+        PYTHONSAFEPATH="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONUTF8="1",
+    )
     proc = subprocess.run(
-        command, cwd=folder, capture_output=True, text=True, encoding="utf8", errors="replace", timeout=180
+        command,
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf8",
+        errors="replace",
+        timeout=180,
     )
     if proc.returncode:
-        raise RuntimeError(f"{args} returned {proc.returncode}\n{proc.stdout}\n{proc.stderr}")
-    if "Ran 0 tests" in proc.stderr or "skipped=" in proc.stderr:
-        raise AssertionError(proc.stderr)
+        raise RuntimeError(f"{command} returned {proc.returncode}\n{proc.stdout}\n{proc.stderr}")
+    return proc
+
+
+def run(folder, python, *args):
+    tests = args[:2] == ("-m", "unittest")
+    if tests:
+        args = (ROOT / "tools/verify.py", "--tests", *args[2:])
+    proc = invoke(folder, [python, "-I", "-B", "-X", "utf8", *args])
+    if tests and not verify.unittest_summary(proc.stderr):
+        raise AssertionError(f"incomplete example tests\n{proc.stderr}")
     return proc.stdout.strip()
 
 
@@ -599,6 +634,71 @@ class Environment:
     def check(self, code):
         return self.execute("-c", code)
 
+    def command(self, name, module, *args):
+        """Exercise pip's launcher and the module with the same arguments in this environment."""
+        launcher = self.python.with_name(name + self.python.suffix)
+        if not launcher.is_file():
+            raise AssertionError(f"missing installed command: {launcher}")
+        expected = self.execute("-m", module, *args)
+        actual = invoke(self.path, [launcher, *args]).stdout.strip()
+        if not expected or actual != expected:
+            raise AssertionError(f"{name} printed {actual!r}, expected {expected!r} from {module}")
+        return actual
+
+
+def build_template(folder, sdk, hooks):
+    """Use the guide verbatim so a broken copy-and-paste example fails verification."""
+    guide = (ROOT / "docs" / "plugins.md").read_text("utf8")
+    source = folder / "template"
+    package = source / "blind_fate_sensor"
+    package.mkdir(parents=True)
+    (package / "py.typed").touch()
+    for name in (
+        "pyproject.toml",
+        "blind_fate_sensor/__init__.py",
+        "blind_fate_sensor/compute.py",
+        "blind_fate_sensor/contract.py",
+    ):
+        language = "toml" if name.endswith(".toml") else "python"
+        marker = f"#### `{name}`\n\n```{language}\n"
+        if guide.count(marker) != 1:
+            raise AssertionError(f"expected one plugin template for {name}")
+        (source / name).write_text(guide.split(marker)[1].split("```", 1)[0], "utf8")
+    template = tomllib.loads((source / "pyproject.toml").read_text("utf8"))["project"]
+    example = tomllib.loads((REPORT / "pyproject.toml").read_text("utf8"))["project"]
+    if sorted(template["dependencies"]) != sorted(example["dependencies"]):
+        raise AssertionError("combined plugin dependencies differ from the example")
+    setup = f"import sys\nsys.path.insert(0, {str(source)!r})\n"
+    sdk.check(
+        setup
+        + """
+from blind_fate_sdk.v2 import Frame, Reading, RejectError, Source
+from blind_fate_sensor.compute import decoder, ruleset
+assert decoder().schema == ruleset().schema == 'sensor.percent.v1'
+source = Source('check', 'test', 0, 'sensor', 'synthetic')
+decode = decoder().decode
+assert decode(Frame(source, 1, 1, b'100')) == Reading(100)
+assert decode(Frame(source, 2, 2, b'?')) == Reading(None, ('missing',))
+for content in (b'101', b'-1', b'9' * 5000):
+    try:
+        decode(Frame(source, 3, 3, content))
+    except RejectError:
+        continue
+    raise AssertionError('invalid percentage accepted')
+"""
+    )
+    hooks.check(
+        setup
+        + """
+from blind_fate_sensor.contract import get_contract
+contract = get_contract('sensor.percent.v1')
+assert contract.schema == 'sensor.percent.v1'
+assert contract.accepts(0) is True and contract.accepts(100) is True
+assert contract.accepts(True) is False and contract.accepts(101) is False
+"""
+    )
+    wheel(folder, sdk.wheels, source)
+
 
 def isolates(folder, version):
     core = Environment(folder, "core")
@@ -646,6 +746,7 @@ assert __getattr__('contract_plugin').get_contract(SCHEMA).accepts(1)
 assert callable(__getattr__('report').after_commit)
 """
     )
+    build_template(folder, sdk, hooks)
 
 
 APP = """
@@ -698,7 +799,9 @@ def unchanged(env, version, count, expected):
 def install_report(env, version, original):
     env.install("blind-fate-report")
     unchanged(env, version, 1, original)
-    result = env.execute("-m", "blind_fate_bridge.events", "run", "report", "app.db", "--after", "0")
+    result = env.command(
+        "blind-fate-events", "blind_fate_bridge.events", "run", "report", "app.db", "--after", "0"
+    )
     if result != '{"offset": 1, "status": "accepted", "notes": [], "events": 2}':
         raise AssertionError(result)
     env.execute("-m", "unittest", "discover", "-s", REPORT / "tests")
@@ -765,6 +868,33 @@ for decoder, rules, code in (
     unchanged(env, version, 1, original)
 
 
+def check_template(env):
+    env.install("blind-fate-sensor")
+    result = env.command(
+        "blind-fate-modules", "blind_fate_bridge.cli", "check", "sensor.percent", "sensor.percent"
+    )
+    if not result.startswith("compatible "):
+        raise AssertionError(result)
+    env.check("""
+from pathlib import Path
+from blind_fate import Sample, Source
+from blind_fate.runtime import Runtime
+from blind_fate_bridge import connect
+source = Source('check', 'test', 0, 'sensor', 'synthetic')
+plugin = connect(source, decoder='sensor.percent', rules='sensor.percent')
+items = tuple(Sample(source, n, n, value) for n, value in enumerate((b'7', b'12', b'?', b'101'), 1))
+path = Path('percent.db')
+with Runtime(plugin, path) as app:
+    rows = app.accept_many(items)
+    assert rows[0].events == () and rows[1].events == (5,)
+    assert rows[2].notes == ('no_observation',) and rows[3].entry.fault == 'decoder_rejected'
+    assert app.snapshot().state == 12
+with Runtime(plugin, path) as app:
+    assert app.stats().startup_replay_rows == len(rows)
+    assert app.history() == rows
+""")
+
+
 def full_install(folder, version, patch):
     env = Environment(folder, "full")
     env.install("blind-fate-bridge", "existing")
@@ -785,9 +915,109 @@ def full_install(folder, version, patch):
     unchanged(env, version, 2, updated)
     env.execute(script, version, "2", "append")
     env.execute(script, version, "3", "reopen")
+    check_template(env)
+
+
+def check_journal(path, codec, rows, snapshot):
+    """Compare the stored format, including distinctions such as False versus 0."""
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        log = db.execute("SELECT n, body FROM log ORDER BY n").fetchall()
+        tip = db.execute("SELECT id, config, n, snap FROM tip").fetchall()
+    if log != list(enumerate(map(codec.encode, rows), 1)):
+        raise AssertionError("log bytes differ from uninterrupted session")
+    if tip != [(1, codec.encode(snapshot.config), len(rows), codec.encode(snapshot))]:
+        raise AssertionError("tip bytes differ from uninterrupted session")
+
+
+def replay_journal(path, batches, append):
+    """Recompute the reference history in this interpreter, then replay the other writer's file."""
+    from blind_fate import Gap, Sample, Session
+    from blind_fate.runtime import Codec, Runtime
+    from tests.sensor import build
+
+    plugin = build()
+    codec = Codec(plugin.records)
+    # The last reading and the first of the next batch must raise a single alarm across restart.
+    cycle = (b"102", b"?", None, b"100", b"99", b"101")
+    offset = batches * len(cycle)
+    inputs = tuple(
+        Gap() if body is None else Sample(plugin.config.source, i, i, body)
+        for i, body in enumerate(cycle * (batches + 1), 1)
+    )
+    with closing(Session(plugin.config, plugin.decode, plugin.rules)) as session:
+        rows = tuple(session.accept(item) for item in inputs[:offset])
+        if rows:
+            check_journal(path, codec, rows, session.snapshot())
+        with Runtime(plugin, path) as app:
+            if app.stats().startup_replay_rows != len(rows):
+                raise AssertionError("incomplete startup replay")
+            if codec.encode(app.snapshot()) != codec.encode(session.snapshot()):
+                raise AssertionError("recovered snapshot changed")
+            if append:
+                batch = inputs[offset:]
+                expected = tuple(session.accept(item) for item in batch)
+                if codec.encode(app.accept_many(batch)) != codec.encode(expected):
+                    raise AssertionError("batch results changed")
+                rows += expected
+            if codec.encode(app.history(limit=len(rows))) != codec.encode(rows):
+                raise AssertionError("recovered history changed")
+        check_journal(path, codec, rows, session.snapshot())
+    check_projection(path, codec, rows, len(rows) // len(cycle))
+
+
+def check_projection(path, codec, rows, batches):
+    from blind_fate.runtime.reader import Reader, Record
+
+    projected = Reader(path).read_many(limit=len(rows))
+    messages = tuple(r.messages() for r in rows)
+    if codec.encode(tuple(r.messages() for r in projected)) != codec.encode(messages):
+        raise AssertionError("event projection changed")
+    events = tuple(event for row in projected for event in row.events)
+    if events != ("raised", "cleared") * (batches - 1):
+        raise AssertionError("event continuity changed across restart")
+    reading = projected[-1].entry.decoded.value
+    expected_reading = rows[-1].entry.decoded.value
+    expected_fields = (("number", expected_reading.number), ("unit", expected_reading.unit))
+    if (
+        type(reading) is not Record
+        or reading.name != "Reading"
+        or codec.encode(reading.fields) != codec.encode(expected_fields)
+    ):
+        raise AssertionError("custom record projection changed")
+
+
+def check_interpreters(interpreters):
+    """Use only the checkout and standard library, without installing build dependencies."""
+    probe = "import sys\nprint('.'.join(map(str, sys.version_info[:3])))"
+    versions = [run(ROOT, python, "-S", "-c", probe) for python in interpreters]
+    if len(versions) < 2 or len({v.rsplit(".", 1)[0] for v in versions}) != len(versions):
+        raise ValueError("provide at least two distinct Python minor versions")
+    script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tools.compat_check import replay_journal
+replay_journal(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "append")
+print("ok")
+"""
+    route = [*interpreters, *interpreters[-2::-1]]
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "sensor.db"
+        for index, python in enumerate([*route, interpreters[-1]]):
+            action = "append" if index < len(route) else "reopen"
+            if run(ROOT, python, "-S", "-c", script, ROOT, path, str(index), action) != "ok":
+                raise AssertionError(f"incomplete replay on {python}")
+    print("Journal replay, append and rollback:", " -> ".join([*versions, *versions[-2::-1]]))
+    print("Final replay on", versions[-1])
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--interpreters", nargs="+", metavar="PYTHON", help="run only cross-version replay")
+    args = parser.parse_args()
+    if args.interpreters:
+        check_interpreters(args.interpreters)
+        return
     with TemporaryDirectory() as folder:
         root = Path(folder)
         wheels = root / "wheels"

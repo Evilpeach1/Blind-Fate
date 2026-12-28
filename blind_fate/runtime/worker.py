@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import astuple
 from multiprocessing import context, get_context, parent_process
-from threading import Thread
+from threading import Semaphore, Thread
 from time import perf_counter_ns
 from typing import Any, Protocol
 
@@ -100,10 +100,12 @@ def _start(
         raise
 
 
-def _stop_if_orphaned() -> None:
+def _stop_if_orphaned(exit_claim: Semaphore) -> None:
     parent = parent_process()
-    if parent is not None:
-        parent.join()
+    if parent is None:
+        return
+    parent.join()
+    if exit_claim.acquire(blocking=False):
         os._exit(79)
 
 
@@ -165,7 +167,8 @@ def _evaluate_item(session: Session[Any, Any, Any], codec: Codec, item: Any, end
 
 
 def serve(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
-    Thread(target=_stop_if_orphaned, daemon=True).start()
+    exit_claim = Semaphore(1)
+    Thread(target=_stop_if_orphaned, args=(exit_claim,), daemon=True).start()
     with closing(control), closing(port), suppress(EOFError, OSError):
         try:
             _run(port, control, plugin, limits)
@@ -183,6 +186,9 @@ def serve(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: Valu
             port.send_bytes(b"!deadline")
         except Exception:
             port.send_bytes(b"!plugin")
+        finally:
+            # EOF and parent death can race. Only one path may own process exit.
+            exit_claim.acquire()
 
 
 def _reply(port: Port) -> bytes:

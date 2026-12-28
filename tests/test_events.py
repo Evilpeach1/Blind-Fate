@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -81,6 +82,71 @@ class Events(TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(self.error, code):
                 self.events.load(name)
 
+    def test_wrapper_signatures_are_checked_before_delivery(self):
+        from blind_fate_hooks.events import hookimpl
+
+        for option in ("wrapper", "hookwrapper"):
+            with self.subTest(option=option):
+
+                @hookimpl(**{option: True})
+                def after_commit(result, *, required):
+                    yield
+
+                with (
+                    patch("tests.event_plugin.after_commit", after_commit),
+                    self.assertRaisesRegex(self.error, "invalid_signature"),
+                ):
+                    self.events.load("report")
+
+    def test_event_declarations_cannot_forward_a_coroutine(self):
+        from blind_fate_hooks.events import hookimpl
+
+        async def delayed(result):
+            raise AssertionError("loading must not call plugins")
+
+        @hookimpl
+        @wraps(delayed)
+        def forwarding(result):
+            return delayed(result)
+
+        with (
+            patch("tests.event_plugin.after_commit", forwarding),
+            self.assertRaisesRegex(self.error, "synchronous_required"),
+        ):
+            self.events.load("report")
+
+    def test_only_synchronous_wrappers_may_yield(self):
+        from blind_fate_hooks.events import hookimpl
+
+        @hookimpl
+        def generator(result):
+            yield
+
+        @hookimpl
+        async def asynchronous(result):
+            yield
+
+        for callback in (generator, asynchronous):
+            with (
+                self.subTest(callback=callback),
+                patch("tests.event_plugin.after_commit", callback),
+                self.assertRaisesRegex(self.error, "synchronous_required"),
+            ):
+                self.events.load("report")
+
+        calls = []
+        for option in ("wrapper", "hookwrapper"):
+
+            @hookimpl(**{option: True})
+            def after_commit(result, *, suffix="done"):
+                calls.append(result)
+                yield
+                calls.append(suffix)
+
+            with patch("tests.event_plugin.after_commit", after_commit):
+                self.events.load("report").hook.after_commit(result=option)
+        self.assertEqual(calls, ["wrapper", "done", "hookwrapper", "done"])
+
     def test_duplicate_name_requires_explicit_selection_before_import(self):
         self.install("other", "[blind_fate.events.v1]\nreport = must_not_import\n")
         with self.assertRaisesRegex(self.error, "ambiguous_plugin"):
@@ -92,15 +158,25 @@ class Events(TestCase):
     def test_imports_do_not_activate_unrelated_components(self):
         code = """
 import sys
-from blind_fate_bridge import providers
+from blind_fate_bridge import ModuleError, providers, query
 providers()
-assert "pluggy" not in sys.modules
+try:
+    query("decoder", "uninstalled")
+except ModuleError as error:
+    if error.code != "missing_module":
+        raise
+else:
+    raise AssertionError("missing provider was accepted")
+for name in ("pluggy", "blind_fate"):
+    if name in sys.modules:
+        raise AssertionError(name)
 from blind_fate_bridge import events
 events.load("report")
 for name in ("blind_fate_sdk.v2", "blind_fate_hooks.v1", "blind_fate_bridge.assembly",
              "blind_fate_bridge.adapter", "blind_fate.runtime.worker", "blind_fate.runtime.engine",
              "blind_fate.runtime.journal"):
-    assert name not in sys.modules, name
+    if name in sys.modules:
+        raise AssertionError(name)
 """
         result = subprocess.run(
             [sys.executable, "-B", "-c", code],

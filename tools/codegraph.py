@@ -3,6 +3,7 @@
 import argparse
 import ast
 import builtins
+import os
 import re
 from pathlib import Path
 
@@ -22,10 +23,25 @@ EDGES = {
     "validation": {"values", "contracts", "admission"},
     "transition": {"values", "contracts", "admission", "validation", "limits"},
     "recovery": {"values", "contracts", "admission", "validation", "transition"},
-    "session": {"values", "contracts", "admission", "transition", "recovery"},
+    "session": {"values", "contracts", "admission", "transition", "recovery", "validation"},
     "__init__": {"contracts", "session", "values", "recovery"},
 }
 LIB = {"typing", "collections.abc", "dataclasses", "decimal", "re", "threading", "contextlib"}
+IMPORTS = {
+    "values": {"types.MemberDescriptorType"},
+    "validation": {
+        "annotationlib.Format",
+        "functools.partial",
+        "functools.partialmethod",
+        "inspect.getattr_static",
+        "inspect.isasyncgenfunction",
+        "inspect.iscoroutinefunction",
+        "inspect.isfunction",
+        "inspect.isgeneratorfunction",
+        "inspect.ismethod",
+        "inspect.signature",
+    },
+}
 FORBID = {
     "open",
     "exec",
@@ -297,19 +313,14 @@ def check_exception_names(root):
         raise ValueError(f"nonstandard exception names: {invalid}")
 
 
-def check_repository(root):
-    files = set()
-    for directory, folders, names in root.walk():
-        for ignored in (
-            ".git",
-            ".hypothesis",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".mypy_cache",
-            "__pycache__",
-        ):
-            if ignored in folders:
-                folders.remove(ignored)
+def project_files(root):
+    ignored = {".git", ".hypothesis", ".pytest_cache", ".ruff_cache", ".mypy_cache", "__pycache__"}
+    for current, folders, names in os.walk(root):
+        directory = Path(current)
+        for folder in folders:
+            if (directory / folder).is_symlink():
+                raise ValueError(f"unexpected project file: {(directory / folder).relative_to(root)}")
+        folders[:] = sorted(set(folders) - ignored)
         if directory != root and directory.relative_to(root).as_posix() not in DIRECTORIES:
             raise ValueError(f"unexpected directory: {directory.relative_to(root)}")
         for name in names:
@@ -319,8 +330,14 @@ def check_repository(root):
                 continue
             if path.is_symlink() or not allowed_path(relative.as_posix()):
                 raise ValueError(f"unexpected project file: {relative}")
-            check_file(relative, path.read_text("utf8"))
-            files.add(relative.as_posix())
+            yield relative
+
+
+def check_repository(root):
+    files = set()
+    for relative in project_files(root):
+        check_file(relative, (root / relative).read_text("utf8"))
+        files.add(relative.as_posix())
     missing = (ROOT_FILES | DOCS | TOOLS) - files
     if missing or not any(name.startswith(".github/workflows/") for name in files):
         raise ValueError(f"missing project files or workflow: {sorted(missing)}")
@@ -328,18 +345,34 @@ def check_repository(root):
     check_error_catalog(root)
 
 
+def check_version_access(tree):
+    """Only the version tuple is needed to select the standard signature API."""
+    versions = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr == "version_info"
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "sys" and node not in versions:
+            raise ValueError("only sys.version_info is allowed")
+
+
 def dependencies(module, tree):
     local = set()
+    if module == "validation":
+        check_version_access(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             if node.level:
                 if node.level != 1 or node.module not in EDGES[module]:
                     raise ValueError(f"{module}:{node.lineno} forbidden layer {node.module}")
                 local.add(node.module)
-            elif node.module not in LIB and not (
-                module in ("session", "validation") and node.module == "inspect"
+            elif node.module not in LIB and any(
+                f"{node.module}.{item.name}" not in IMPORTS.get(module, ()) for item in node.names
             ):
                 raise ValueError(f"{module}:{node.lineno} library {node.module}")
+        if isinstance(node, ast.Import) and module == "validation" and ast.unparse(node) == "import sys":
+            continue
         if isinstance(node, ast.Import) and any(alias.name not in LIB for alias in node.names):
             raise ValueError(f"{module}:{node.lineno} import")
     return sorted(local)

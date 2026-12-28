@@ -80,12 +80,6 @@ class ReplayCounter(Counter, FullReplay):
     pass
 
 
-class SlowReplay(Counter, FullReplay):
-    def advance(self, state, previous, current):
-        sleep(0.2)
-        return super().advance(state, previous, current)
-
-
 class UnavailableRules(Counter):
     def advance(self, state, previous, current):
         if current.value == 99:
@@ -347,16 +341,17 @@ class Host(TestCase):
     def test_full_replay_replacement_uses_committed_memory_checkpoint(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "state.db"
-            current_plugin = Plugin(CONFIG, die_at_thirteen, SlowReplay())
-            # Full replay intentionally sleeps 200 ms per row. Keep the startup
-            # budget above the deterministic 12-row replay on both supported
-            # Python versions, while the request budget still bounds live work.
+            current_plugin = Plugin(CONFIG, die_at_thirteen, ReplayCounter())
             limits = Limits(startup_ms=5000, request_ms=5000)
             with Runtime(current_plugin, path, limits=limits) as host:
                 first = tuple(host.accept(sample(n)) for n in range(1, 13))
                 old_pid = host.stats().worker_pid
-                with self.assertRaises(WorkerLostError):
+                with (
+                    patch.object(host._store, "rows", wraps=host._store.rows) as rows,
+                    self.assertRaises(WorkerLostError),
+                ):
                     host.accept(sample(13))
+                rows.assert_not_called()
                 self.assertFalse(host.stats().closed)
                 self.assertNotEqual(host.stats().worker_pid, old_pid)
                 after = host.accept(sample(14))

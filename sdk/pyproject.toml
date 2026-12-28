@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blind-fate-sdk"
-version = "2.0.0"
-requires-python = ">=3.12,<3.14"
+version = "2.0.1"
+requires-python = ">=3.11,<3.16"
 dependencies = []
 license = "MIT"
 license-files = ["LICENSE"]
@@ -13,8 +13,11 @@ readme = {text = "Public v2 data contracts for independent synchronous decoders 
 authors = [{name = "Evilpeach1"}]
 classifiers = [
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
 ]
 
