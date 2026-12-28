@@ -72,6 +72,7 @@ DOCS = {
     "docs/design.md",
     "docs/plugins.md",
     "docs/CODEGRAPH.md",
+    "docs/compatibility.md",
     "docs/module-development.md",
     "docs/ecosystem.md",
 }

@@ -11,11 +11,13 @@ HOST = {
     "deadline": {"contracts"},
     "latest": set(),
     "journal": {"contracts"},
+    "fast_journal": {"contracts", "journal"},
     "worker": {"codec", "deadline", "contracts"},
     "history": {"contracts", "codec"},
     "reader": {"contracts", "codec", "history"},
     "engine": {"history", "journal", "worker", "codec", "contracts"},
-    "__init__": {"contracts", "engine", "journal", "latest", "codec"},
+    "recording": {"contracts", "engine"},
+    "__init__": {"contracts", "engine", "journal", "latest", "codec", "recording", "fast_journal"},
 }
 BASE = {
     "blind_fate",
@@ -32,9 +34,11 @@ EXTRA = {
     "deadline": {"threading", "time"},
     "latest": {"threading", "time"},
     "journal": {"sqlite3", "hashlib", "blind_fate.values"},
+    "fast_journal": {"sqlite3", "hashlib"},
     "reader": {"sqlite3"},
     "history": {"blind_fate.validation"},
     "engine": {"collections", "threading", "time", "types", "blind_fate.validation"},
+    "recording": {"logging"},
 }
 
 DECORATORS = {

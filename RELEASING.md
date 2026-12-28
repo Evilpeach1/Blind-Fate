@@ -2,22 +2,21 @@
 
 ## Release scope and versions
 
-The repository contains four formal distributions with independent versions. The following versions describe the current checkout. Read each package's `pyproject.toml` when preparing a release.
+The repository contains four formal distributions with independent versions. Check their `pyproject.toml` files against the [compatibility table](docs/compatibility.md) before preparing a release.
 
-| Distribution | Project directory | Current version | Artifact directory |
-| --- | --- | --- | --- |
-| blind-fate | `.` | 0.4.4 | `blind-fate/` |
-| blind-fate-sdk | `sdk/` | 2.0.1 | `blind-fate-sdk/` |
-| blind-fate-hooks | `sdk/hooks/` | 1.1.1 | `blind-fate-hooks/` |
-| blind-fate-bridge | `sdk/bridge/` | 2.1.1 | `blind-fate-bridge/` |
+The release display name is **Blind Fate 0.4.5 · V2 · P1**. The install specifier remains `blind-fate==0.4.5` and the Git tag is `v0.4.5`. V2 denotes the current module SDK generation. P1 summarizes the plugin interfaces. List each affected capability, its current generation, and the generations actually supported in the release notes.
 
-Only changed packages receive a version bump. Build and validate all four packages together to check their compatibility. Upload only the packages selected for release whose versions have never been published. An unchanged package may already have its current version on PyPI and must remain excluded from upload.
+Only changed distributions receive a version bump. The recording and startup options in `blind-fate` 0.4.5 leave the SDK, hooks, and bridge versions and dependency declarations unchanged. Bridge 2.1.1 continues to require `blind-fate>=0.4.4,<0.5`. Keep dependency bounds tied to the features a package uses and the versions tested together.
+
+Computational plugins and modules declare a range for the SDK generation they use, such as `blind-fate-sdk>=2,<3`. Contract and event plugins declare a range for their hooks generation, such as `blind-fate-hooks>=1.1,<2`. Providers with both capabilities declare both ranges. Storage extensions using the public Runtime and Store APIs declare the compatible `blind-fate` range for those APIs. Each provider keeps its own distribution version.
+
+Build and validate all four distributions together to check their compatibility. Upload only the selected distributions with unpublished versions.
 
 `examples/report` (`blind-fate-report`) is a local installation fixture and must never be published. Exclude all compatibility fixtures and simulated upgrade packages from release artifacts.
 
 ## Prepare and verify the candidate
 
-1. Update each changed package's version in its `pyproject.toml` and the corresponding package's `__init__.py` (`__version__`). Update its changelog, the version table above, the [design compatibility table](docs/design.md), and affected dependency constraints. When intentionally changing dependency ranges, synchronize the `PROJECTS` baseline in `tools/sdkgraph.py` with the reviewed declarations. Review public API snapshots. Change a snapshot only for a deliberate, documented contract change with compatibility tests. Check package ownership and the [version and release rules](docs/design.md#版本与发布规则).
+1. Update each changed package's version in its `pyproject.toml` and the corresponding package's `__init__.py` (`__version__`). Update the changelog, [compatibility table](docs/compatibility.md) and any affected dependency constraints. Confirm the display name, install version, Git tag, and each interface generation separately. Verify the SQLite format, any optional indexes, and the external PostgreSQL format independently. When intentionally changing dependency ranges, synchronize the `PROJECTS` baseline in `tools/sdkgraph.py` with the reviewed declarations. Review public API snapshots. Change a snapshot only for a deliberate, documented contract change with compatibility tests. Check package ownership and the [version and release rules](docs/design.md#版本与发布规则).
 2. Confirm that all four projects declare `license = "MIT"` and `license-files = ["LICENSE"]`. Each project's `LICENSE` must contain the complete root license text with identical bytes.
 3. Use CPython 3.11 through 3.15 and a development environment outside the checkout. Install verification and release tools there. `build` and `twine` are development/release tools and do not belong in any package's runtime dependencies.
 
@@ -87,17 +86,17 @@ Before approving these exact files for upload, complete the following checks and
 1. Inspect both archive formats. The sdist must contain the project's complete `LICENSE`, and the wheel must contain it under its `.dist-info/licenses/` directory, byte-identical to source. Check `PKG-INFO` and `METADATA` for the expected name, independent version, `License-Expression`, `License-File`, `Requires-Python`, and `Requires-Dist`. Apply the source-file, entry-point, and RECORD checks described above to the final wheels as well. Twine success alone does not establish these properties.
 2. Install the final wheels and, separately, the final sdists in fresh environments outside the checkout, on each supported Python version. Select the exact artifact paths explicitly. For sdist installation, disable pip's wheel cache with `--no-cache-dir` so a cached wheel cannot substitute for a fresh build. Supply the intended companion artifacts and approved dependency versions explicitly so an index cannot silently substitute another Blind Fate release.
 
-   For a partial release, also repeat these installations using the selected release candidates together with the actual already-published artifacts for unchanged companion packages. Keep those published artifacts outside the upload directories, select their exact paths, and record their versions, filenames, source URLs, and SHA-256 checksums separately. Locally rebuilt unchanged packages cannot substitute for this combination check. Complete the checks in the next step for both combinations before uploading any package.
+   For a partial release, also repeat these installations with the previously published companion versions. Use the exact published installation files when available. For a GitHub release with source-only companions, build from their published tags and record the source revisions and the checks as source-based. Keep all companion files outside the upload directories. Record the filenames and SHA-256 checksums used in each test.
 
-3. Run `python -m pip check`, isolated import checks for core, SDK, and hooks, and the complete bridge combination. Exercise a minimal Runtime, deterministic replay, and recovery against synthetic temporary data. Keep the report example local when it is needed as a plugin fixture.
+3. Run `python -m pip check`, isolated import checks for core, SDK, and hooks, and the complete bridge combination. Use synthetic temporary data to record the installed versions and the results of startup, replay, append, and rollback for each tested combination. Check both cold verification and matching-checkpoint startup for `FastVerifiedJournal`. Check that diagnostic modes start without reading their output. Keep the report example local when it is needed as a plugin fixture. List external plugin combinations only after their own installation and recovery checks pass.
 4. Confirm that only approved files for the intended package versions remain in the artifact directories. Record their exact filenames and SHA-256 checksums. Recheck that tracked source is unchanged from the verified commit. Any rebuild produces a new artifact set that needs approval again.
 
 ## Tag and publish the approved subset
 
-Create annotated tags that identify the verified commit and the package/version being released. A core tag can use `v0.4.4`. Use unambiguous package-qualified tags for independently released SDK, hooks, or bridge versions, and record the mapping in the release notes.
+Create annotated tags that identify the verified commit and the package/version being released. A core tag can use `v0.4.5`. Use unambiguous package-qualified tags for independently released SDK, hooks, or bridge versions, and record the mapping in the release notes.
 
 Publish only after tags, source metadata, final artifact metadata, and the release notes agree. Prefer trusted publishing over long-lived tokens. Upload the exact approved wheel and sdist paths for each selected distribution. When companion releases are needed, publish dependencies before bridge. Attach the approved artifacts and checksums to the release page.
 
 Never upload a wildcard covering all four directories without first restricting it to the approved, unpublished package versions. Never publish from a dirty working tree. Never reuse a published version, even if its files were deleted from the index. Do not use `--skip-existing` to conceal a version conflict. If an upload partially succeeds, inspect the index before retrying and never replace an existing file. If uploaded content needs correction, increment the affected package's version and repeat verification and artifact approval.
 
-Finally, install the released versions from the public index in fresh environments, confirm the resolved package versions and dependency compatibility, and repeat the import and minimal Runtime/replay/recovery checks. Compare the downloaded files for packages uploaded in this release with the corresponding approved upload-file checksums. For unchanged companion packages, compare the exact downloaded files with their separately recorded published-artifact checksums. A local rebuild of an unchanged version may have different archive bytes and is not the checksum reference for an existing index file. Record the release outcome.
+Finally, download the published files from their release channel, verify their checksums, and repeat the isolated installation and minimal Runtime/replay/recovery checks. For unchanged companion packages with published files, use their recorded published-artifact checksums. For a GitHub-only release, verify the attached files and document any companions installed from source. Record the release outcome and whether an index publication exists.

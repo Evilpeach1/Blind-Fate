@@ -1,13 +1,8 @@
 # Blind Fate 接口约定
 
-## 兼容表
+## 支持范围
 
-| 发行包 | 版本 | 直接依赖 |
-| --- | --- | --- |
-| blind-fate | 0.4.4 | 无 |
-| blind-fate-sdk | 2.0.1 | 无 |
-| blind-fate-hooks | 1.1.1 | pluggy>=1.6,<2 |
-| blind-fate-bridge | 2.1.1 | blind-fate-sdk>=2,<3、blind-fate-hooks>=1.1,<2、blind-fate>=0.4.4,<0.5、pluggy>=1.6,<2 |
+发行包、接口代际和外部插件实测范围见[兼容表](compatibility.md)。
 
 支持 CPython 3.11 至 3.15。核心与可选运行层同包。内置日志和只读查询使用标准库 `sqlite3`，格式 2 的 `STRICT` 表要求其链接 SQLite 3.37.0 或以上。用 `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 核对当前解释器。独立开发模块只装 SDK，声明钩子只装 hooks。桥接层装配这三者。示例 blind-fate-report 1.0.0 仅供本地安装，不发布。
 
@@ -17,7 +12,7 @@
 
 仅比较绑定后的签名会漏掉静态方法与实例方法的差异，字段顺序也不能推断泛型参数顺序。接口快照显式列出已有的类型参数及顺序，标明类方法和静态方法。检查器按类型结构核对约束、嵌套注解和字面值。此次扩充的是检查范围，无需应用迁移。回退检查器时须一起还原对应快照。
 
-表中为当前源码版本。四个包的 Python 安装范围均有变化，补丁版本各增一次。会话与桥接层分别实现签名校验会让同一插件在两处得到不同判定。桥接层在激活时复用内核 0.4.4 首次提供的 `blind_fate.validation.is_synchronous` 和 `bind_arguments`，因此将内核下界升至 0.4.4。查询元数据不加载内核。装配和恢复测试覆盖两条调用路径。回退时组合使用此前核验过的内核与桥接包，保持原来的数据身份，在支持两组包的解释器上重开原库。
+扩展 Python 安装范围时，四个受影响的包各增加了一次补丁版本。会话与桥接层分别实现签名校验会让同一插件在两处得到不同判定。桥接层在激活时复用内核 0.4.4 首次提供的 `blind_fate.validation.is_synchronous` 和 `bind_arguments`，因此内核依赖下界为 0.4.4。查询元数据不加载内核。装配和恢复测试覆盖两条调用路径。回退时组合使用此前核验过的内核与桥接包，保持原来的数据身份，在支持两组包的解释器上重开原库。
 
 装配时核对调用参数。Python 3.14 起，内核和桥接层使用标准库的字符串注解格式读取签名，避免求值仅为类型检查导入的名称。装饰器的公开签名和实际接收参数的外层函数都要通过检查。同步检查遍历 `__wrapped__` 指向的各层、绑定方法和可调用对象的 `__call__`。`functools.partial` 和 `partialmethod` 按绑定后的参数检查签名，同时检查原始目标。仅看绑定后的方法可能漏掉异步校验器。读取规则方法时若插件属性出错，会话以 `plugin_signature` 拒绝，桥接层以 `activation_failed` 拒绝。签名检查不会试跑解码或规则，无法证明插件内部一定正确转发参数。
 
@@ -194,6 +189,24 @@ SQLite 在同一事务中更新一次快照并逐条写入回执。提交前会�
 
 插件必须来自可信来源。只有宿主进程持有运行层的写连接。解码和规则在工作进程内运行。内核不导入 Pluggy、插件加载器、界面、游戏或设备代码。
 
+### 记录模式
+
+`Runtime(plugin, path)` 继续使用持久化存档恢复状态。`RecordingRuntime(plugin, mode=...)` 提供独立的诊断记录。应用在启动时选择一种模式。
+
+| 模式 | 写入的诊断 |
+| --- | --- |
+| `debug` | 每条已确认回执的规范 JSON 以 INFO 级别发送。失败的操作额外发送 ERROR 诊断。 |
+| `errors` | 仅以 ERROR 级别发送操作异常、解码失败回执和 `invalid_decoding` 回执。 |
+| `off` | 关闭诊断输出。 |
+
+三种模式都从位置 0 启动。运行层不会打开旧的诊断文件，也不创建或改写 SQLite 存档。`history()` 抛出 `HostError("history_disabled")`。批次仍在内存里一起确认。工作进程崩溃后，可以在应用进程内从最后确认的快照替换它。整个应用重启时不恢复这份内存状态。`stats().committed` 只计本进程确认过的结果。需要按位置或事件 ID 去重的应用，在重启并重新开始编号时须换用新的流身份。运行实例不支持中途切换模式。
+
+诊断使用应用传入的标准库 `logger`，缺省名称为 `blind_fate.runtime.recording`。输出位置、级别和滚动限制由应用配置。要保存调试记录，应让 logger 和处理器接收 INFO。构造、接纳输入和关闭时抛出的常规异常仅记录操作和异常类型。报错模式下，解码失败回执与 `invalid_decoding` 回执只记位置、状态和原因码。调试回执含解码值、状态和事件，应保护这些业务数据。两种记录模式都不会保存原始载荷或异常正文。
+
+诊断在操作完成或报错后执行。诊断代码抛出常规异常时，`diagnostic_error` 保留最近一次异常类型。原操作已有异常时附上诊断失败的说明。正常回执仍然交付，原异常保持不变。外部 logger 可能自行丢弃或处理错误。同步写文件的耗时计入调用时间。
+
+0.4.5 只新增运行层入口。SQLite 格式 2、已有 `Runtime` 签名、存储协议和 SDK 契约保持不变。`Runtime` 在 0.4.4 和 0.4.5 间仍使用同一存档。诊断文件不参与该存档的恢复。
+
 ### 插件与已提交的结果
 
 新增的 [Pluggy 插件](plugins.md) 使用独立的注册组 `blind_fate.events.v1`。插件的安装信息不参与 `SessionConfig` 的生成。原有的解码器、规则和校验器仍按各自的注册组解析。查询时逐个读取发行包的元数据，不导入插件。元数据解析失败时会记录警告并跳过该包。同组同名的候选项存在歧义时拒绝加载。
@@ -215,6 +228,23 @@ SQLite 在同一事务中更新一次快照并逐条写入回执。提交前会�
 
 默认 `Journal` 在 `tip.snap` 保存最终 `Snapshot`，与日志在同一事务提交，但不提供跳过历史规则重放的检查点索引。非空历史每次启动都会从位置 1 全量重放规则，并核对最终快照，受默认 `startup_ms=15000` 限制。长历史应用可显式使用 `CheckpointJournal`，但 `FullReplay` 规则不使用普通检查点加速。规则具有稳定 `replay_revision` 且能提供完整版本身份时，可使用 `VerifiedJournal` 跳过已核验前缀的规则重放。两种策略仍读取历史来核验连续性或摘要，不承诺常数时间启动。未实测前不要提高超时上限来掩盖重放成本。
 
+#### 从已核验的最新提交快启
+
+可信本地 SQLite 存档可选择 `Runtime(plugin, path, store_factory=FastVerifiedJournal)`。规则须提供非空的 `VersionedRules.replay_revision`，由应用在规则语义变化时更新。Bridge 装配仍沿用它现有的重放版本身份。此模式在每次成功提交时，将回执、快照、原有 `verified_tip` 与新增 `fast_tip_v1` 在同一事务写入。后者只有一行，记录位置、重放版本、累积摘要和最后一条回执的摘要。失败的事务不会推进任何一项。
+
+快启检查点必须与最新位置和规则版本匹配。启动使用索引查询头尾位置并核对快照、封印和末条回执，不逐行读前缀，也不对整个日志计数。匹配时 `stats().startup_mode` 为 `verified_checkpoint`，`startup_replay_rows` 为 0。此路径的工作量主要由工作进程冷启动、快照和末条记录的大小决定，一秒是受测环境的性能目标。磁盘锁、设备速度、宿主负载和插件启动时间仍会影响结果。
+
+普通旧库首次建立索引时全量重放一次。已有同版本 `verified_tip` 的旧库先核对实际前缀，再补建快启索引。使用旧写入者追加、重放版本更换或版本身份不可用时，恢复走现有核验流程。当前检查点与快照或末条回执不相符会拒绝启动。快启假定此前确认的旧记录未被事后改写或破坏，不能在启动时检查整段历史。要核验旧记录，可使用 `VerifiedJournal` 打开一致副本，或者显式全量重放。需要具备旧数据逐字节核验保障的部署可继续使用 `VerifiedJournal`。
+
+这是 SQLite 格式 2 的可选索引 `fast_tip_v1(id,n,revision,digest,tail)`。现有 `tip`、`log`、`verified_tip`、回执和 IPC 布局保持不变。0.4.4 的 `Runtime` 和 `VerifiedJournal` 忽略新表，照常核验、恢复和追加。回退继续使用原有存储类，无需迁移。
+
+`python -B -S -m tools.bench --compare-startup` 对同一个已建立匹配检查点的日志交替启动两个存储实现，每种测六次。不计准备数据及关闭的时间。Windows 10、CPython 3.12.0、SQLite 3.42.0 上的合成样本如下。两种模式均重放 0 行，恢复快照相同。
+
+| 记录数 | `VerifiedJournal` 中位数 / 最大 | `FastVerifiedJournal` 中位数 / 最大 |
+| ---: | ---: | ---: |
+| 2,000 | 0.370 / 0.472 秒 | 0.379 / 0.439 秒 |
+| 100,000 | 1.229 / 1.316 秒 | 0.394 / 0.454 秒 |
+
 ## 持久化记录和模块升级
 
 ### 当前格式清单
@@ -224,7 +254,7 @@ SQLite 在同一事务中更新一次快照并逐条写入回执。提交前会�
 | SQLite 布局 | `application_id=0x42464146`，`user_version=2`，基础表为 `tip(id,config,n,snap)` 和 `log(n,body)` | 写入端与 Reader 都要求标识精确匹配。`log.body` 保存编码后的 `Result`，`tip.snap` 保存最终 `Snapshot`。可选检查点表也由格式 2 约束。 |
 | 记录编码 | `Codec` 的规范 JSON、类型标识与字段顺序 | 当前随格式 2 冻结，没有独立的编码版本字段。 |
 | 存储身份 | `tip.config` 保存默认 `SessionConfig`，或包含自定义 `ValueLimits` 的身份元组 | 重开要求完整身份字节一致。相同文件格式号不保证旧程序支持自定义身份或扩大的预算，详见[预算说明](#limits)。 |
-| 检查点索引 | `CheckpointJournal` 可选表 `anchor(id,n,body,checksum)`，`VerifiedJournal` 可选表 `verified_tip(id,n,revision,body,seal)` | `body` 为编码后的 `Snapshot`。没有独立检查点版本字段。`verified_tip.revision` 保存 `replay_revision` 的 UTF-8 字节，版本不同退回全量重放。 |
+| 检查点索引 | `CheckpointJournal` 可选表 `anchor(id,n,body,checksum)`，`VerifiedJournal` 可选表 `verified_tip(id,n,revision,body,seal)`，`FastVerifiedJournal` 额外使用 `fast_tip_v1(id,n,revision,digest,tail)` | `body` 为编码后的 `Snapshot`。`revision` 保存 `replay_revision` 的 UTF-8 字节，版本改变时全量重放。快启索引的代际在表名中。 |
 | 审计元数据 | 可选检查点实现使用 SHA-256 历史链及检查点摘要或封印 | 默认 `Journal` 不保存摘要链，`log` 没有逐行摘要列。当前没有算法协商或独立审计版本字段。摘要不证明写者身份。 |
 | 模块数据含义 | 模块声明的 `schema`、记录类及语义 revision | 不由发行包版本隐式迁移，旧历史的写入与恢复需要对应的旧模块定义。Reader 可独立投影记录。 |
 | 桥接身份约定 | 桥接层将 schema、提供者身份及模块语义 revision 组合为 `SessionConfig.revision`，形式为 `v1.` 加 60 位十六进制摘要 | `v1` 标识桥接身份组合约定。schema 和模块 revision 没有作为独立版本列写入基础表。 |
@@ -261,6 +291,7 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 | 接口或阶段 | 异常代码与应对 |
 | --- | --- |
 | 构造与请求 | `invalid_source unknown_source_kind invalid_configuration invalid_gap invalid_input invalid_runtime invalid_deadline invalid_transport_payload invalid_transport_stamp invalid_page offset_exhausted`。修正参数，位置耗尽时另建会话。 |
+| 记录模式 | `invalid_recording_mode history_disabled`。检查所选模式。需要查询持久化历史时使用 `Runtime`。 |
 | 占用与关闭 | `session_busy runtime_busy` 可原序重试。`session_closed runtime_closed latest_closed` 表示实例拒绝相应业务调用。Runtime 的关闭状态与资源回收边界见[关闭与资源回收](#关闭与资源回收)。 |
 | 批次 | `invalid_batch batch_input_too_large batch_not_supported batch_result_too_large`。见上方超限处理表。 |
 | 最新帧 | `invalid_config foreign_snapshot invalid_sequence invalid_time invalid_snapshot monotonic_clock_failed`。时钟失败后重新建通道。正常返回值为 `ready replaced old expired`。 |
@@ -271,7 +302,7 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 | 子进程 | `spawn_failed spawn_required worker_deadline worker_disconnected worker_failed worker_exit_failed worker_unavailable rule_failure_uncommitted`。未提交的工作进程故障由 Runtime 尝试从最近已提交快照替换工作进程，替换或回收失败见[关闭与资源回收](#关闭与资源回收)。若内部状态没有可用工作进程则报告 `worker_unavailable`。SQLite 提交结果不确定时不要替换或重试，关闭 Runtime 后重新打开并核对历史。子进程中的格式错误（例如 `oversized_response`）映射为 `incompatible_data`。 |
 | 宿主核对 | `invalid_response invalid_position wrong_tip wrong_checkpoint checkpoint_offset_mismatch wrong_page unexpected_record truncated_journal`。不要交付未经确认的结果。 |
 | 文件及事务 | `unsupported_journal config_mismatch inconsistent_tip journal_gap durability_unavailable journal_open journal_read commit_conflict commit_unconfirmed unexpected_journal_changes`。停止写入，重新打开并核对已提交位置。 |
-| 检查点 | `invalid_anchor checkpoint_checksum_mismatch checkpoint_read invalid_replay_revision noncontiguous_audit bad_verified_tip verified_history_changed verified_read incomplete_audit changed_during_replay verified_commit`。核实存储内容、规则版本与并发写入。 |
+| 检查点 | `invalid_anchor checkpoint_checksum_mismatch checkpoint_read invalid_replay_revision noncontiguous_audit bad_verified_tip verified_history_changed verified_read incomplete_audit changed_during_replay verified_commit fast_checkpoint_mismatch fast_checkpoint_read`。核实存储内容、规则版本与并发写入。 |
 | 模块选择 | `missing_module ambiguous_module unsupported_capability unsupported_api invalid_identifier invalid_source`。检查入口名称、组、代际及唯一性。 |
 | 工厂和记录 | `not_callable synchronous_required invalid_signature activation_failed expected_decoder expected_ruleset schema_mismatch invalid_records invalid_record record_name_conflict`。先完成装配，再创建 Runtime。 |
 | 契约 | `missing_contract_hook unsupported_contract_hook invalid_contract wrong_contract top_level_validator_required invalid_contract_plugin`。检查标记、单一实现、声明与校验器。 |
@@ -289,7 +320,8 @@ Ruff 启用 PEP 8 命名检查。所有自定义异常名均使用 CapWords 并�
 - 内核采用语义化版本。0.4.x 只做兼容新增。可选字段须带默认值。改签名、删字段、改变语义时开新接口代际，保留旧代际至少一个内核主版本并给出适配路径。持久字段增删或重排也须新文件格式，禁止静默迁移。
 - 发行版本用于解析依赖，接口代际决定装配方式，schema 表示数据含义，revision 表示语义修订。桥接层以来源、schema、能力、入口名、规范化发行包名和语义修订确定数据身份。单纯升级发行版本不会换库。重放优化另按发行版本核验，无法证明版本时回到全量重放。
 - 同名不同代际可以共存。当前 `query(..., api=2)` 和 `connect` 只装配 v2。未来代际仅作发现和拒绝测试，不能隐式降级。每个能力和名称只能有一个本代提供者，每个 schema 只能有一个契约。
-- 只有变化的包升版。桥接接口改变才升次版本。下界取兼容测试中实际支持的最低版本，上界见兼容表。只有经记录的紧急安全修复才允许临时精确约束，决定中须写日期和复审期限。新增正式包须在本文说明现有四包为何无法承担，以及删除该包会影响哪些使用者。
+- 只有变化的包升版。桥接接口改变才升次版本。下界取兼容测试中实际支持的最低版本，上界见[兼容表](compatibility.md)。只有经记录的紧急安全修复才允许临时精确约束，决定中须写日期和复审期限。新增正式包须在本文说明现有四包为何无法承担，以及删除该包会影响哪些使用者。
+- 运行层的兼容新增可只发布 `blind-fate`。保持计算模块使用的 SDK v2、钩子插件使用的 hooks v1 和宿主使用的 Bridge 版本。Bridge 的内核下界取实际用到的接口的最低支持版本。独立存储扩展声明并验证自己使用的 Runtime/Store 范围。
 - 发布前更新对应签名、本文和分包变更记录，确认所有者、许可证、干净工作区、CI 矩阵与带注释标签。构建物保存在发行页面，示例不发布。不要把测试库、历史发行物或环境放进仓库。
 
 ## 威胁模型与非目标

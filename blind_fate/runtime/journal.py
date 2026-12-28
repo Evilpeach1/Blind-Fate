@@ -23,12 +23,16 @@ def _transaction(db: sqlite3.Connection) -> Iterator[None]:
             db.execute("ROLLBACK")
 
 
-def _write_index(db: sqlite3.Connection, sql: str, values: tuple[object, ...]) -> None:
+def write_journal_index(db: sqlite3.Connection, sql: str, values: tuple[object, ...]) -> None:
     """索引写入也在原事务中。必须恰好写一行，不能由触发器代写或改写其他表。"""
     before = db.total_changes
     cursor = db.execute(sql, values)
     if cursor.rowcount != 1 or db.total_changes != before + 1:
         raise StorageError("unexpected_journal_changes")
+
+
+def checkpoint_seal(revision: bytes, digest: bytes, data: bytes) -> bytes:
+    return sha256(sha256(revision).digest() + digest + data).digest()
 
 
 def _prepare(db: sqlite3.Connection, identity: bytes) -> None:
@@ -188,7 +192,7 @@ class CheckpointJournal(Journal):
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS anchor(id INTEGER PRIMARY KEY CHECK(id=1), n INTEGER NOT NULL, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT"
         )
-        _write_index(
+        write_journal_index(
             self._db,
             "INSERT OR REPLACE INTO anchor VALUES(1,?,?,?)",
             (offset, checkpoint, sha256(digest + checkpoint).digest()),
@@ -219,7 +223,7 @@ class VerifiedJournal(Journal):
         self._checked = offset
 
     def _seal(self, data: bytes) -> bytes:
-        return sha256(sha256(self._tag).digest() + self._digest + data).digest()
+        return checkpoint_seal(self._tag, self._digest, data)
 
     def load_checkpoint(self, through: int) -> tuple[int, bytes | None]:
         try:
@@ -272,7 +276,7 @@ class VerifiedJournal(Journal):
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS verified_tip(id INTEGER PRIMARY KEY CHECK(id=1),n INTEGER NOT NULL,revision BLOB NOT NULL,body BLOB NOT NULL,seal BLOB NOT NULL) STRICT"
         )
-        _write_index(
+        write_journal_index(
             self._db,
             "INSERT OR REPLACE INTO verified_tip VALUES(1,?,?,?,?)",
             (n, self._tag, data, self._seal(data)),

@@ -176,10 +176,10 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 
 可选运行层负责隔离插件进程和持久化处理结果。
 
-直接依赖 codec、contracts、engine、journal、latest
+直接依赖 codec、contracts、engine、fast_journal、journal、latest、recording
 
-- [__getattr__](../blind_fate/runtime/__init__.py#L52) · 52
-- [__dir__](../blind_fate/runtime/__init__.py#L69) · 69
+- [__getattr__](../blind_fate/runtime/__init__.py#L56) · 56
+- [__dir__](../blind_fate/runtime/__init__.py#L81) · 81
 
 ## [blind_fate/runtime/codec.py](../blind_fate/runtime/codec.py)
 
@@ -298,6 +298,20 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 - [Runtime.history](../blind_fate/runtime/engine.py#L390) · 390
 - [Runtime._page](../blind_fate/runtime/engine.py#L406) · 406
 
+## [blind_fate/runtime/fast_journal.py](../blind_fate/runtime/fast_journal.py)
+
+Resume verified SQLite streams without reading the covered prefix on startup.
+
+直接依赖 contracts、journal
+
+- [FastVerifiedJournal](../blind_fate/runtime/fast_journal.py#L10) · 10
+- [FastVerifiedJournal.checkpoint](../blind_fate/runtime/fast_journal.py#L13) · 13
+- [FastVerifiedJournal.load_checkpoint](../blind_fate/runtime/fast_journal.py#L29) · 29
+- [FastVerifiedJournal._load_legacy](../blind_fate/runtime/fast_journal.py#L47) · 47
+- [FastVerifiedJournal._match](../blind_fate/runtime/fast_journal.py#L53) · 53
+- [FastVerifiedJournal._write](../blind_fate/runtime/fast_journal.py#L80) · 80
+- [FastVerifiedJournal._after_append](../blind_fate/runtime/fast_journal.py#L96) · 96
+
 ## [blind_fate/runtime/history.py](../blind_fate/runtime/history.py)
 
 读完记录或提前退出时关闭迭代器。
@@ -315,35 +329,36 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 直接依赖 contracts
 
 - [_transaction](../blind_fate/runtime/journal.py#L16) · 16
-- [_write_index](../blind_fate/runtime/journal.py#L26) · 26
-- [_prepare](../blind_fate/runtime/journal.py#L34) · 34
-- [Journal](../blind_fate/runtime/journal.py#L59) · 59
-- [Journal.__init__](../blind_fate/runtime/journal.py#L60) · 60
-- [Journal.checkpoint](../blind_fate/runtime/journal.py#L72) · 72
-- [Journal.rows](../blind_fate/runtime/journal.py#L91) · 91
-- [Journal._iter_rows](../blind_fate/runtime/journal.py#L94) · 94
-- [Journal.commit](../blind_fate/runtime/journal.py#L110) · 110
-- [Journal._insert](../blind_fate/runtime/journal.py#L113) · 113
-- [Journal.commit_many](../blind_fate/runtime/journal.py#L118) · 118
-- [Journal._after_append](../blind_fate/runtime/journal.py#L136) · 136
-- [Journal.close](../blind_fate/runtime/journal.py#L139) · 139
-- [CheckpointJournal](../blind_fate/runtime/journal.py#L143) · 143
-- [CheckpointJournal.__init__](../blind_fate/runtime/journal.py#L146) · 146
-- [CheckpointJournal.commit_many](../blind_fate/runtime/journal.py#L151) · 151
-- [CheckpointJournal._fold](../blind_fate/runtime/journal.py#L160) · 160
-- [CheckpointJournal.load_checkpoint](../blind_fate/runtime/journal.py#L166) · 166
-- [CheckpointJournal._after_append](../blind_fate/runtime/journal.py#L184) · 184
-- [VerifiedJournal](../blind_fate/runtime/journal.py#L199) · 199
-- [VerifiedJournal.__init__](../blind_fate/runtime/journal.py#L202) · 202
-- [VerifiedJournal.bind](../blind_fate/runtime/journal.py#L210) · 210
-- [VerifiedJournal._absorb](../blind_fate/runtime/journal.py#L215) · 215
-- [VerifiedJournal._seal](../blind_fate/runtime/journal.py#L221) · 221
-- [VerifiedJournal.load_checkpoint](../blind_fate/runtime/journal.py#L224) · 224
-- [VerifiedJournal.rows](../blind_fate/runtime/journal.py#L249) · 249
-- [VerifiedJournal.confirm](../blind_fate/runtime/journal.py#L256) · 256
-- [VerifiedJournal._write](../blind_fate/runtime/journal.py#L271) · 271
-- [VerifiedJournal.commit_many](../blind_fate/runtime/journal.py#L282) · 282
-- [VerifiedJournal._after_append](../blind_fate/runtime/journal.py#L295) · 295
+- [write_journal_index](../blind_fate/runtime/journal.py#L26) · 26
+- [checkpoint_seal](../blind_fate/runtime/journal.py#L34) · 34
+- [_prepare](../blind_fate/runtime/journal.py#L38) · 38
+- [Journal](../blind_fate/runtime/journal.py#L63) · 63
+- [Journal.__init__](../blind_fate/runtime/journal.py#L64) · 64
+- [Journal.checkpoint](../blind_fate/runtime/journal.py#L76) · 76
+- [Journal.rows](../blind_fate/runtime/journal.py#L95) · 95
+- [Journal._iter_rows](../blind_fate/runtime/journal.py#L98) · 98
+- [Journal.commit](../blind_fate/runtime/journal.py#L114) · 114
+- [Journal._insert](../blind_fate/runtime/journal.py#L117) · 117
+- [Journal.commit_many](../blind_fate/runtime/journal.py#L122) · 122
+- [Journal._after_append](../blind_fate/runtime/journal.py#L140) · 140
+- [Journal.close](../blind_fate/runtime/journal.py#L143) · 143
+- [CheckpointJournal](../blind_fate/runtime/journal.py#L147) · 147
+- [CheckpointJournal.__init__](../blind_fate/runtime/journal.py#L150) · 150
+- [CheckpointJournal.commit_many](../blind_fate/runtime/journal.py#L155) · 155
+- [CheckpointJournal._fold](../blind_fate/runtime/journal.py#L164) · 164
+- [CheckpointJournal.load_checkpoint](../blind_fate/runtime/journal.py#L170) · 170
+- [CheckpointJournal._after_append](../blind_fate/runtime/journal.py#L188) · 188
+- [VerifiedJournal](../blind_fate/runtime/journal.py#L203) · 203
+- [VerifiedJournal.__init__](../blind_fate/runtime/journal.py#L206) · 206
+- [VerifiedJournal.bind](../blind_fate/runtime/journal.py#L214) · 214
+- [VerifiedJournal._absorb](../blind_fate/runtime/journal.py#L219) · 219
+- [VerifiedJournal._seal](../blind_fate/runtime/journal.py#L225) · 225
+- [VerifiedJournal.load_checkpoint](../blind_fate/runtime/journal.py#L228) · 228
+- [VerifiedJournal.rows](../blind_fate/runtime/journal.py#L253) · 253
+- [VerifiedJournal.confirm](../blind_fate/runtime/journal.py#L260) · 260
+- [VerifiedJournal._write](../blind_fate/runtime/journal.py#L275) · 275
+- [VerifiedJournal.commit_many](../blind_fate/runtime/journal.py#L286) · 286
+- [VerifiedJournal._after_append](../blind_fate/runtime/journal.py#L299) · 299
 
 ## [blind_fate/runtime/latest.py](../blind_fate/runtime/latest.py)
 
@@ -380,6 +395,30 @@ Inclusive value, transport, paging and timeout limits for this API generation.
 - [Reader._get](../blind_fate/runtime/reader.py#L113) · 113
 - [Reader.read](../blind_fate/runtime/reader.py#L122) · 122
 - [Reader.read_many](../blind_fate/runtime/reader.py#L127) · 127
+
+## [blind_fate/runtime/recording.py](../blind_fate/runtime/recording.py)
+
+Write optional diagnostics without using them to recover application state.
+
+直接依赖 contracts、engine
+
+- [_check_mode](../blind_fate/runtime/recording.py#L15) · 15
+- [_VolatileStore](../blind_fate/runtime/recording.py#L20) · 20
+- [_VolatileStore.__init__](../blind_fate/runtime/recording.py#L23) · 23
+- [_VolatileStore.checkpoint](../blind_fate/runtime/recording.py#L26) · 26
+- [_VolatileStore.rows](../blind_fate/runtime/recording.py#L29) · 29
+- [_VolatileStore.commit](../blind_fate/runtime/recording.py#L34) · 34
+- [_VolatileStore.commit_many](../blind_fate/runtime/recording.py#L37) · 37
+- [_VolatileStore.close](../blind_fate/runtime/recording.py#L42) · 42
+- [RecordingRuntime](../blind_fate/runtime/recording.py#L46) · 46
+- [RecordingRuntime.__init__](../blind_fate/runtime/recording.py#L49) · 49
+- [RecordingRuntime.diagnostic_error](../blind_fate/runtime/recording.py#L72) · 72
+- [RecordingRuntime._emit](../blind_fate/runtime/recording.py#L76) · 76
+- [RecordingRuntime._report_exception](../blind_fate/runtime/recording.py#L86) · 86
+- [RecordingRuntime._emit_result](../blind_fate/runtime/recording.py#L91) · 91
+- [RecordingRuntime.accept_many](../blind_fate/runtime/recording.py#L98) · 98
+- [RecordingRuntime.history](../blind_fate/runtime/recording.py#L116) · 116
+- [RecordingRuntime.close](../blind_fate/runtime/recording.py#L119) · 119
 
 ## [blind_fate/runtime/worker.py](../blind_fate/runtime/worker.py)
 

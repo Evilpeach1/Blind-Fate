@@ -23,6 +23,15 @@ blind_fate.runtime.Codec(object)
     decode(self, data: bytes, expected: type[T]) -> T
     encode(self, value: object) -> bytes
 blind_fate.runtime.DeadlineError(WorkerLostError)
+blind_fate.runtime.FastVerifiedJournal(VerifiedJournal)
+    bind(self, revision: str) -> None
+    checkpoint(self) -> tuple[int, bytes | None]
+    close(self) -> None
+    commit(self, previous: int, result: bytes, checkpoint: bytes) -> None
+    commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None
+    confirm(self, count: int, head: bytes | None) -> None
+    load_checkpoint(self, through: int) -> tuple[int, bytes | None]
+    rows(self, after: int, through: int) -> collections.abc.Iterator[bytes]
 blind_fate.runtime.FormatError(HostError)
 blind_fate.runtime.HostError(RuntimeError)
 blind_fate.runtime.Latest(object)
@@ -40,6 +49,16 @@ blind_fate.runtime.Plugin[~S, ~V, ~E](Generic)
     fields config decode rules records
     frozen=True slots=('config', 'decode', 'rules', 'records')
     __init__(self, config: blind_fate.contracts.SessionConfig, decode: collections.abc.Callable[[blind_fate.contracts.Sample], blind_fate.contracts.Decoded[~V]], rules: blind_fate.contracts.Rules[~S, ~V, ~E], records: tuple[type[object], ...] = ()) -> None
+blind_fate.runtime.RecordingRuntime[~S, ~V, ~E](Runtime)
+    __init__(self, plugin: blind_fate.runtime.contracts.Plugin[~S, ~V, ~E], *, mode: Literal['debug', 'errors', 'off'], logger: logging.Logger | None = None, limits: blind_fate.runtime.contracts.Limits = Limits(startup_ms=15000, request_ms=2000, values=ValueLimits(decoded_nodes=65536, initial_nodes=4096, state_nodes=4096, events_nodes=4096, change_nodes=4096, max_depth=16)))
+    accept(self, item: blind_fate.contracts.Sample | blind_fate.contracts.Gap) -> blind_fate.contracts.Result[~S, ~V, ~E]
+    accept_many(self, items: tuple[blind_fate.contracts.Sample | blind_fate.contracts.Gap, ...]) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
+    close(self) -> None
+    property diagnostic_error(self) -> str | None
+    history(self, after: int = 0, limit: int = 100) -> tuple[blind_fate.contracts.Result[~S, ~V, ~E], ...]
+    limit_violations(self) -> tuple[blind_fate.values.LimitViolation, ...]
+    snapshot(self) -> blind_fate.contracts.Snapshot[~S, ~V]
+    stats(self) -> blind_fate.runtime.contracts.Stats
 blind_fate.runtime.Runtime[~S, ~V, ~E](Generic)
     __enter__(self) -> Self
     __exit__(self, kind: type[BaseException] | None, exc: BaseException | None, tb: traceback | None) -> None

@@ -612,6 +612,8 @@ def ruleset():
 
 class Environment:
     def __init__(self, folder, name):
+        # Windows runners can pass a short TEMP path to venv's launcher.
+        folder = folder.resolve(strict=True)
         self.path = folder / name
         self.wheels = folder / "wheels"
         venv.EnvBuilder(with_pip=False).create(self.path)

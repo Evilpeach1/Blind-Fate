@@ -212,7 +212,7 @@ def check_workflow(text):
         raise ValueError("CI replay must use the setup paths for all supported Python versions in order")
 
 
-def check_distribution(path, name, dependencies, design):
+def check_distribution(path, name, dependencies, compatibility):
     data = tomllib.loads(path.read_text("utf8"))
     project = data["project"]
     if name != "blind-fate-report":
@@ -240,13 +240,15 @@ def check_distribution(path, name, dependencies, design):
     ]
     if len(versions) != 1 or ast.literal_eval(versions[0].value) != project["version"]:
         raise ValueError(f"{entry}: version mismatch")
-    cells = [row.strip("| ").split(" | ") for row in design.splitlines() if row.startswith(f"| {name} | ")]
+    cells = [
+        row.strip("| ").split(" | ") for row in compatibility.splitlines() if row.startswith(f"| {name} | ")
+    ]
     if (
         len(cells) != 1
         or cells[0][1] != project["version"]
         or sorted(cells[0][2].split("、")) != sorted(dependencies or ("无",))
     ):
-        raise ValueError(f"{name}: incompatible design table")
+        raise ValueError(f"{name}: incompatible package table")
 
 
 def check_license(path, expected):
@@ -272,9 +274,10 @@ def check_packages(root):
     if files.keys() != actual:
         raise ValueError(f"unexpected package manifests: {files.keys() ^ actual}")
     design = (root / "docs/design.md").read_text("utf8")
+    compatibility = (root / "docs/compatibility.md").read_text("utf8")
     check_python_support(root, design)
     for path, (name, dependencies) in files.items():
-        check_distribution(path, name, dependencies, design)
+        check_distribution(path, name, dependencies, compatibility)
         if name != "blind-fate-report":
             check_license(path, license_path.read_bytes())
     lines = (root / "requirements-dev.txt").read_text("utf8").splitlines()

@@ -6,7 +6,7 @@
 
 ### 让不懂代码的人，也能长期维护自己用 AI 开发的软件。
 
-[English](README.md) · [生态全景](docs/ecosystem.md) · [给 AI 的第一条消息](#给-ai-的第一条消息) · [快速开始](#从安装到恢复) · [架构设计](docs/design.md) · [更新记录](CHANGELOG.md)
+[English](README.md) · [版本与兼容](docs/compatibility.md) · [生态全景](docs/ecosystem.md) · [给 AI 的第一条消息](#给-ai-的第一条消息) · [快速开始](#从安装到恢复) · [架构设计](docs/design.md) · [更新记录](CHANGELOG.md)
 
 ## 为什么做 Blind Fate
 
@@ -148,7 +148,40 @@ if __name__ == "__main__":
 
 有效新序号先占用再检查时间。毫秒值可相等。拒绝、失败、跳号、中断及预览都会切断相邻观察。未知值用 `None`。重放使用已保存的解码值，不重新解码或重发事件。独立读取器从旧位置重试可能重复交付。格式 2 不自动改写其他格式。
 
+### 选择记录范围
+
+现有的 `Runtime(plugin, path)` 继续保存可恢复的存档。需要诊断日志开关时，在应用启动时为 `RecordingRuntime` 选择一种模式。
+
+| 模式 | 写入内容 |
+| --- | --- |
+| `debug` | 每条已确认结果的 JSON，以及未成功的操作异常。 |
+| `errors` | 只发出故障诊断。 |
+| `off` | 关闭诊断。 |
+
+```python
+import logging
+from logging.handlers import RotatingFileHandler
+
+from blind_fate.runtime import RecordingRuntime
+
+logger = logging.getLogger("myapp.blind_fate")
+logger.setLevel(logging.INFO)
+handler = RotatingFileHandler(
+    "blind-fate.log", maxBytes=1_048_576, backupCount=2, encoding="utf-8", delay=True
+)
+logger.addHandler(handler)
+
+with RecordingRuntime(plugin, mode="errors", logger=logger) as app:
+    result = app.accept(item)
+```
+
+启动不读取诊断日志。三种模式都只在内存中保留业务状态，应用重启时从头开始。工作进程单独故障时，仍可在当前应用进程里从内存快照恢复。上例把日志追加到滚动文件。保存调试回执时，logger 和处理器须允许 INFO。诊断不含原始输入或异常正文。详见[记录模式](docs/design.md#记录模式)。
+
+### 恢复长历史
+
 默认 `Journal` 启动时重放全部历史。历史较长时，未继承 `FullReplay` 的原生规则可用 `CheckpointJournal`。`connect()` 装配的规则会跳过这种检查点。此时可从 `blind_fate.runtime` 导入 `VerifiedJournal`，使用 `Runtime(plugin, path, store_factory=VerifiedJournal)`。短日志首次重开时可能仍需全量重放。已有检查点且重放版本匹配时，运行层逐行读取并核验检查点覆盖的记录，只重放剩余部分。
+
+希望长期使用后也能快速打开时，可以从 `blind_fate.runtime` 导入 `FastVerifiedJournal`，使用 `Runtime(plugin, path, store_factory=FastVerifiedJournal)`。每次提交都会更新快启点。同一个 `VersionedRules.replay_revision` 下再次启动时，只核对最新快照和末条回执，不扫描旧记录。旧库首次建立快启点或重放版本变化时仍需核验。完整历史可用 `VerifiedJournal` 在副本上核对。详见[从已核验的最新提交快启](docs/design.md#从已核验的最新提交快启)。
 
 重开非空的 `VerifiedJournal` 后，`writer.stats().startup_mode` 为 `verified_checkpoint` 表示使用了检查点。缺少检查点或版本变化时为 `full_replay`，`connect()` 无法确定重放版本时为 `verified_fallback`，两种情况都重放全部历史。`startup_replay_rows` 统计实际重放行数，含中断记录。`worker_replacements` 统计成功替换工作进程的次数。`startup_ms` 限制工作进程启动和重放时间，不含宿主开库和检查点核验。详见[检查点与重放](docs/design.md#检查点与重放)。
 

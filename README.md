@@ -6,7 +6,7 @@
 
 ### Maintain the software you built with AI, even if you don’t write code.
 
-[中文说明](README.zh-CN.md) · [Ecosystem](docs/ecosystem.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
+[中文说明](README.zh-CN.md) · [Compatibility](docs/compatibility.md) · [Ecosystem](docs/ecosystem.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
 
 ## Why I built Blind Fate
 
@@ -152,7 +152,40 @@ Each `Decoded.value` can contain 65,536 nodes by default. To double that, import
 
 Send replaceable frames to `Latest`. Reserve `Runtime` for events that must survive a restart. Replay checks stored observations without calling the decoder or publishing events. An independent reader can deliver a committed event again after a restart.
 
+### Choose how much to record
+
+The existing `Runtime(plugin, path)` keeps a journal for recovery. To control diagnostic logging, instantiate `RecordingRuntime` with one of these modes when the application starts.
+
+| Mode | What it writes |
+| --- | --- |
+| `debug` | Every confirmed result as JSON at INFO, plus operation errors at ERROR. |
+| `errors` | Error diagnostics only. |
+| `off` | No diagnostics. |
+
+```python
+import logging
+from logging.handlers import RotatingFileHandler
+
+from blind_fate.runtime import RecordingRuntime
+
+logger = logging.getLogger("myapp.blind_fate")
+logger.setLevel(logging.INFO)
+handler = RotatingFileHandler(
+    "blind-fate.log", maxBytes=1_048_576, backupCount=2, encoding="utf-8", delay=True
+)
+logger.addHandler(handler)
+
+with RecordingRuntime(plugin, mode="errors", logger=logger) as app:
+    result = app.accept(item)
+```
+
+The runtime never reads diagnostic logs. All three modes keep working state in memory and start a new session when the application restarts. They can replace a failed worker within the running application. Configure the logger to accept INFO to retain debug results. Raw inputs and exception text are excluded. See [recording modes](docs/design.md#记录模式).
+
+### Recover long histories
+
 The default `Journal` replays all history. For long histories, native rules without `FullReplay` can use `CheckpointJournal`. Rules from `connect()` ignore those checkpoints. For these rules, import `VerifiedJournal` from `blind_fate.runtime` and use `Runtime(plugin, path, store_factory=VerifiedJournal)`. The first reopen of a short journal may still replay everything. Once a checkpoint exists for the same replay revision, the runtime reads and verifies the rows it covers and replays only the remaining rows.
+
+For quicker startup with trusted local storage, use `Runtime(plugin, path, store_factory=FastVerifiedJournal)`. Each successful commit updates the fast checkpoint. With a matching `VersionedRules.replay_revision`, the next startup checks the checkpoint and last result without scanning older rows. The first use on an older journal and changes to the replay revision still require verification. Use `VerifiedJournal` on a copy when you want to check the complete history. See [fast startup](docs/design.md#从已核验的最新提交快启).
 
 For a nonempty `VerifiedJournal`, `writer.stats().startup_mode` reports `verified_checkpoint` when a checkpoint was used. Both `full_replay` (missing checkpoint or changed revision) and `verified_fallback` (unknown replay revision from `connect()`) replay all rows. `startup_replay_rows` counts rows replayed, including gaps. `worker_replacements` counts successful replacements. The `startup_ms` deadline covers worker startup and replay, excluding host storage opening and checkpoint verification. See [recovery details](docs/design.md#检查点与重放).
 

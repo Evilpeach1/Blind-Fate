@@ -23,12 +23,15 @@ from .latest import Latest, Token
 
 if TYPE_CHECKING:
     from .engine import Runtime
+    from .fast_journal import FastVerifiedJournal
     from .journal import CheckpointJournal, VerifiedJournal
+    from .recording import RecordingRuntime
 
 __all__ = (
     "CheckpointJournal",
     "CheckpointStore",
     "Codec",
+    "FastVerifiedJournal",
     "VerifiedJournal",
     "VerifiedStore",
     "VersionedRules",
@@ -40,6 +43,7 @@ __all__ = (
     "Token",
     "Limits",
     "Plugin",
+    "RecordingRuntime",
     "Runtime",
     "StaleWriterError",
     "Stats",
@@ -63,6 +67,14 @@ def __getattr__(name: str) -> object:
         from .journal import VerifiedJournal
 
         return VerifiedJournal
+    if name == "FastVerifiedJournal":
+        from .fast_journal import FastVerifiedJournal
+
+        return FastVerifiedJournal
+    if name == "RecordingRuntime":
+        from .recording import RecordingRuntime
+
+        return RecordingRuntime
     raise AttributeError(name)
 
 

@@ -680,6 +680,7 @@ class Architecture(TestCase):
                 *ROOT.glob("**/pyproject.toml"),
                 *ROOT.glob("**/__init__.py"),
                 *ROOT.glob("**/LICENSE"),
+                ROOT / "docs/compatibility.md",
                 ROOT / "docs/design.md",
                 ROOT / "docs/plugins.md",
                 ROOT / ".github/workflows/verify.yml",
@@ -690,6 +691,7 @@ class Architecture(TestCase):
                 copyfile(path, target)
             sdkgraph.check_packages(root)
             version = blind_fate.__version__
+            bridge_core = "blind-fate>=0.4.4,<0.5"
             for path, old, new in (
                 ("pyproject.toml", 'target-version = "py311"', 'target-version = "py312"'),
                 ("pyproject.toml", 'python_version = "3.11"', 'python_version = "3.12"'),
@@ -709,7 +711,8 @@ class Architecture(TestCase):
                 ("sdk/bridge/LICENSE", "MIT License", "Changed license"),
                 ("sdk/hooks/pyproject.toml", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("sdk/bridge/pyproject.toml", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
-                ("sdk/bridge/pyproject.toml", f"blind-fate>={version},<0.5", "blind-fate>=0.4.3,<0.5"),
+                ("sdk/bridge/pyproject.toml", bridge_core, "blind-fate>=0.4.3,<0.5"),
+                ("sdk/bridge/pyproject.toml", bridge_core, f"blind-fate>={version},<0.5"),
                 ("sdk/pyproject.toml", "dependencies = []", 'dependencies = ["pluggy>=1.6,<2"]'),
                 (
                     "sdk/pyproject.toml",
@@ -718,7 +721,7 @@ class Architecture(TestCase):
                 ),
                 ("examples/report/pyproject.toml", "blind-fate-sdk>=2,<3", "blind-fate>=0.4.1,<0.5"),
                 ("blind_fate/__init__.py", f'"{version}"', f'"{version}.post1"'),
-                ("docs/design.md", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
+                ("docs/compatibility.md", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy" + "==1.6.0"),
                 ("requirements-dev.txt", "pluggy>=1.6,<2", "pluggy>=1.7,<2"),
             ):

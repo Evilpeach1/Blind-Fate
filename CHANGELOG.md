@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-### Package versions in this checkout
+### Blind Fate 0.4.5 · V2 · P1
+
+See the [compatibility table](docs/compatibility.md) for package versions, interface generations, and tested combinations.
+
+- Add `FastVerifiedJournal` for trusted SQLite storage. Startup checks the last committed result and matching replay checkpoint without scanning the verified prefix. The fast checkpoint advances in the same transaction as the results and snapshot. Existing opening and complete verification paths remain available.
+- Add `RecordingRuntime` with `debug`, `errors`, and `off` modes. Debug appends all confirmed results and faults to a separate diagnostic output, errors records faults only, and off writes no diagnostics. All three modes start fresh without replay. The existing `Runtime` continues to use its replayable journal.
+- Keep the SDK, hooks, and bridge versions and dependency ranges unchanged for this kernel-only release.
+- Resolve Windows temporary paths before creating verification environments so path alias warnings do not invalidate successful installation checks.
+
+## blind-fate 0.4.4
+
+### Package versions in that checkout
 
 - `blind-fate` 0.4.4 shares synchronous signature validation between sessions and the bridge. The SQLite format remains 2.
 - `blind-fate-sdk` 2.0.1 and `blind-fate-hooks` 1.1.1 extend interpreter metadata without changing module generations.

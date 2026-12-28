@@ -113,6 +113,8 @@ def after_commit(result):
 | revision | 如 `v1`，与入口同样使用小写字母起头的代码。规则或数据含义变化时修改，等价优化可保持。 |
 | 接口代际 | SDK v2 定义解码器和规则，hooks v1 定义两种钩子。发行包升级不能代替代际、schema 或 revision 的选择。 |
 
+计算模块按自己使用的 SDK 声明依赖，契约和事件插件按 hooks 声明依赖。内核的兼容更新沿用这些约定，插件无需跟随内核包号升版。应用宿主使用 Bridge 装配。直接实现 Runtime 存储接口的扩展另行声明和验证它支持的宿主版本范围。当前代际和实测上游组合见[兼容表](compatibility.md)。
+
 ### 按能力选择模板
 
 下面的模块读取 0 到 100 的整数百分比，连续读数产生差值事件。先在独立项目中创建 `pyproject.toml`、`blind_fate_sensor/__init__.py` 和空文件 `blind_fate_sensor/py.typed`。按表选择源码和配置，保持源码里的导入不变。发布前补齐一屏 README 和 `tests/`。

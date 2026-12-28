@@ -53,6 +53,16 @@ class VerifyChecks(TestCase):
             with self.assertRaises(AssertionError):
                 compat_check.run(folder, sys.executable, "-m", "unittest", "discover", "-s", folder)
 
+    @patch("tools.compat_check.venv.EnvBuilder")
+    def test_compatibility_environment_passes_canonical_path_to_venv(self, builder):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            child = path / "alias"
+            child.mkdir()
+            env = compat_check.Environment(child / "..", "core")
+            self.assertEqual(env.path, path.resolve() / "core")
+            builder.return_value.create.assert_called_once_with(env.path)
+
     def test_verification_cannot_inherit_disabled_assertions(self):
         env = {"PYTHONOPTIMIZE": "2"}
         command = [sys.executable, "-B", "-c", "raise SystemExit(not __debug__)"]
