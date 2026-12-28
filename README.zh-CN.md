@@ -18,6 +18,20 @@
 
 我做 Blind Fate，是想把这些规矩留在项目里。哪怕几年后换了个 AI，你还能指着一个例子说：“上次就是这儿出了问题。你再跑一次，给我看看。”
 
+## 我想搭建的生态
+
+我希望 Blind Fate 的项目越做越大，内核依然可靠。内核专心把少数基础工作做好，把公开接口和行为保持稳定。配套的版本化 SDK 为插件和应用模块定好接口。存储后端、旧逻辑适配器、报表，以及每个应用自己的功能，都可以独立开发，成为同一个生态里的组件。
+
+你把想做的功能告诉 AI，它可以先找已有模块，也可以按匹配的 SDK 接口开发一个新模块。这样每个项目都能继续扩展，内核也不用塞进所有新需求。内核保持稳定，能力由插件和模块一点点长出来。
+
+现在已经有两个独立扩展。[`blind-fate-compat`](https://github.com/Evilpeach1/blind-fate-compat) 帮助把已有的纯 Python 状态逻辑接入 SDK v2。[`blind-fate-store-postgresql`](https://github.com/Evilpeach1/blind-fate-store-postgresql) 为多个写入者提供共享 PostgreSQL 存储。它们目前支持的版本和安装方式见[生态全景页](docs/ecosystem.md)。两个插件都采用 MIT 许可。
+
+## 欢迎一起做
+
+我真心希望有更多开发者一起把这个生态做起来。如果你正在做插件、适配器、存储后端，或是一个能接入 Blind Fate 的应用模块，欢迎来聊。真实项目的接入经验、仔细的 bug 报告、示例和小型 PR，都会让这个项目更扎实。
+
+可以先读[生态全景](docs/ecosystem.md)和[模块开发指南](docs/plugins.md)。有想法时欢迎开 Issue 讨论，也欢迎带着测试和可运行示例提交 PR。我很愿意听听你想做什么，以及现有接口在哪些地方还不够顺手。
+
 ## 换个 AI，怎么接着做？
 
 Blind Fate 是一个 Python 状态内核。具体规则由你的应用决定，内核负责按顺序处理输入，运行时可以把每一步的结果保存下来。
@@ -67,20 +81,6 @@ Blind Fate 是一个 Python 状态内核。具体规则由你的应用决定，�
 ```sh
 python -B -X utf8 -m tests.replay_demo
 ```
-
-## 我想搭建的生态
-
-我希望 Blind Fate 的项目越做越大，内核依然可靠。内核专心把少数基础工作做好，把公开接口和行为保持稳定。配套的版本化 SDK 为插件和应用模块定好接口。存储后端、旧逻辑适配器、报表，以及每个应用自己的功能，都可以独立开发，成为同一个生态里的组件。
-
-你把想做的功能告诉 AI，它可以先找已有模块，也可以按匹配的 SDK 接口开发一个新模块。这样每个项目都能继续扩展，内核也不用塞进所有新需求。内核保持稳定，能力由插件和模块一点点长出来。
-
-现在已经有两个独立扩展。[`blind-fate-compat`](https://github.com/Evilpeach1/blind-fate-compat) 帮助把已有的纯 Python 状态逻辑接入 SDK v2。[`blind-fate-store-postgresql`](https://github.com/Evilpeach1/blind-fate-store-postgresql) 为多个写入者提供共享 PostgreSQL 存储。它们目前支持的版本和安装方式见[生态全景页](docs/ecosystem.md)。两个插件都采用 MIT 许可。
-
-## 欢迎一起做
-
-我真心希望有更多开发者一起把这个生态做起来。如果你正在做插件、适配器、存储后端，或是一个能接入 Blind Fate 的应用模块，欢迎来聊。真实项目的接入经验、仔细的 bug 报告、示例和小型 PR，都会让这个项目更扎实。
-
-可以先读[生态全景](docs/ecosystem.md)和[模块开发指南](docs/plugins.md)。有想法时欢迎开 Issue 讨论，也欢迎带着测试和可运行示例提交 PR。我很愿意听听你想做什么，以及现有接口在哪些地方还不够顺手。
 
 ## 目前能用到哪一步
 
