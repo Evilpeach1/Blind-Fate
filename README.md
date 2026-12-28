@@ -6,7 +6,7 @@
 
 ### Maintain the software you built with AI, even if you don’t write code.
 
-[中文说明](README.zh-CN.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
+[中文说明](README.zh-CN.md) · [Ecosystem](docs/ecosystem.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
 
 ## Why I built Blind Fate
 
@@ -72,9 +72,23 @@ Run both experiments from the repository root with CPython 3.11 through 3.15 and
 python -B -X utf8 -m tests.replay_demo
 ```
 
+## The ecosystem I want to build
+
+I want Blind Fate to stay dependable as the projects around it grow. The kernel should do a small set of jobs well and keep its contracts stable. Versioned SDKs give plugins and application modules clear ways to add capabilities. Storage backends, compatibility layers, reports, and project-specific features can grow as separate parts of one ecosystem.
+
+When you describe a feature to an AI, it should be able to look for a module that already fits or build one against the right SDK contract. The new capability can join the application while the kernel stays steady. That gives each project room to grow without asking the core to absorb every new idea.
+
+Two extensions are already available. [`blind-fate-compat`](https://github.com/Evilpeach1/blind-fate-compat) helps move existing pure Python state logic onto SDK v2. [`blind-fate-store-postgresql`](https://github.com/Evilpeach1/blind-fate-store-postgresql) adds shared PostgreSQL storage for multiple writers. Their current compatibility limits and installation details are on the [ecosystem page](docs/ecosystem.md). Both packages use the MIT License.
+
+## Build it with me
+
+I would like this ecosystem to grow with people who build and use it. If you are working on a plugin, adapter, storage backend, or an application module, you are welcome to join. A real integration story, a careful bug report, an example, or a small pull request can all move the project forward.
+
+Start with the [ecosystem overview](docs/ecosystem.md) and [module guide](docs/plugins.md). Open an issue to talk through an idea, or send a pull request with a test and a runnable example. I will be glad to hear what you are trying to build and where the current contracts get in your way.
+
 ## Where the project stands
 
-Blind Fate is [MIT licensed](LICENSE). It supports separately installed modules, SQLite journals, replay and worker recovery. It runs locally with one writer per journal.
+Blind Fate is [MIT licensed](LICENSE). Its built-in SQLite journal is local and allows one writer per journal. The [PostgreSQL extension](https://github.com/Evilpeach1/blind-fate-store-postgresql) lets multiple processes or hosts write to the same PostgreSQL database and schema. Database replication, high availability, and failover remain deployment responsibilities.
 
 The project is still young. The demo shows what happens when an alarm rule changes. How much work this saves over years of switching between agents is still an open question. If you’ve handed a project from one agent to another, [tell me what made the handoff difficult](https://github.com/Evilpeach1/Blind-Fate/issues).
 
@@ -148,9 +162,9 @@ From the installation copy, run `python -m pip install . ./sdk ./sdk/hooks ./sdk
 
 ## Scope and security
 
-Use trusted local modules and one writer per history. The worker isolates crashes and timeouts. It runs with your account's permissions. The journal checks accidental corruption and conflicting writes. It cannot defend against a writer that alters both history and checksums. Report security issues privately to the repository owner with a minimal reproducer and synthetic data.
+Use trusted local modules. The built-in SQLite journal allows one writer per history. For multiple writers, the PostgreSQL extension requires them to share one database and schema. The worker isolates crashes and timeouts. It runs with your account's permissions. The journal checks accidental corruption and conflicting writes. It cannot defend against a writer that alters both history and checksums. Report security issues privately to the repository owner with a minimal reproducer and synthetic data.
 
-Applications own domain models, recognition, devices, rendering, game logic, UI, operations and networking. There is no plugin marketplace, multi-machine writer or cross-host replication. An external data service can partition inputs before a local writer receives them.
+Applications own domain models, recognition, devices, rendering, game logic, UI, operations and networking. The kernel does not coordinate multiple hosts or provide cross-host database replication. The PostgreSQL extension supports multiple writers against one shared database, while database high availability and failover remain outside the kernel. There is no plugin marketplace yet.
 
 The journal is append-only. Blind Fate does not compact or delete committed history, because recovery, pages and event positions depend on a complete log. Applications that archive data must keep archived material outside the active journal and define their own retention boundary.
 

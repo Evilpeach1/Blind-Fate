@@ -68,7 +68,13 @@ ROOT_FILES = {
     "requirements-dev.txt",
     "pyproject.toml",
 }
-DOCS = {"docs/design.md", "docs/plugins.md", "docs/CODEGRAPH.md", "docs/module-development.md"}
+DOCS = {
+    "docs/design.md",
+    "docs/plugins.md",
+    "docs/CODEGRAPH.md",
+    "docs/module-development.md",
+    "docs/ecosystem.md",
+}
 DIRECTORIES = {
     ".github",
     ".github/workflows",

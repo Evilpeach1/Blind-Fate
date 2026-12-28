@@ -26,6 +26,7 @@ classifiers = [
 Repository = "https://github.com/Evilpeach1/Blind-Fate"
 Issues = "https://github.com/Evilpeach1/Blind-Fate/issues"
 Documentation = "https://github.com/Evilpeach1/Blind-Fate/tree/main/docs"
+Ecosystem = "https://github.com/Evilpeach1/Blind-Fate/blob/main/docs/ecosystem.md"
 
 [tool.setuptools]
 packages = ["blind_fate", "blind_fate.runtime"]

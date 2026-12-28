@@ -35,7 +35,7 @@ python -B -S -X utf8 -m tools.compat_check --interpreters python3.11 python3.12 
 
 ## Throughput & scope
 
-Blind Fate 是单机、单写者、可信模块的权威状态层，不是高频输入的数据面。可覆盖帧走 `Latest`，只有必须落盘的事件才进 `Runtime`。内核不实现网络、分布式、集群或跨机复制。需要跨机数据面的应用应由外部系统分区，并让每条流仍由一个本地写者负责。
+Blind Fate 的内核是保守稳定的权威状态层，面向可信模块，不是高频输入的数据面。内置 SQLite journal 在本机运行，每份 journal 只允许一个写者。可覆盖帧走 `Latest`，只有必须落盘的事件才进 `Runtime`。内核不实现网络、集群协调或跨机复制。需要多个进程或主机共同写入时，可使用独立的 PostgreSQL 插件，让它们连接同一个数据库和 schema。数据库复制、高可用与故障切换由部署负责。
 
 以下是此前由 `python -B -S -m tools.bench` 测得的独立样本，不用于计算后文批量 IPC 改动的提升比例。测量日期为 2026-12-26，Windows 10 10.0.19045，Python 3.12.0，Intel64 Family 6 Model 94 Stepping 3，SQLite 3.42.0。全部以默认 `journal_mode=delete`、`synchronous=EXTRA` 运行。Session 的输入是每条 1 字节整数 `1`，规则状态分别是单个整数与 64 个整数的元组。Runtime 使用单个整数状态和临时 SQLite 文件。脚本检查最终状态及 Runtime 重开后的快照。磁盘、文件系统与热身状态会影响结果，数据不构成跨机器性能承诺。
 
