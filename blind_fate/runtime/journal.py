@@ -6,7 +6,8 @@ from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from blind_fate.limits import CHECKPOINT_INTERVAL, MAX_REVISION
+from blind_fate import InvalidError
+from blind_fate.limits import CHECKPOINT_INTERVAL, MAX_REVISION, MAX_STAMP
 from blind_fate.values import valid_text
 
 from .contracts import APP_ID, FORMAT_VERSION, FormatError, StaleWriterError, StorageError
@@ -96,6 +97,8 @@ class Journal:
         return self._iter_rows(after, through)
 
     def _iter_rows(self, after: int, through: int) -> Generator[bytes, None, None]:
+        if after == through:
+            return
         try:
             cursor = self._db.execute(
                 "SELECT n,body FROM log WHERE n>? AND n<=? ORDER BY n", (after, through)
@@ -111,6 +114,12 @@ class Journal:
         except sqlite3.Error:
             raise StorageError("journal_read") from None
 
+    def _fold(self, start: int, end: int, digest: bytes) -> bytes:
+        with closing(self._iter_rows(start, end)) as rows:
+            for body in rows:
+                digest = sha256(digest + body).digest()
+        return digest
+
     def commit(self, previous: int, result: bytes, checkpoint: bytes) -> None:
         self.commit_many(previous, (result,), checkpoint)
 
@@ -120,6 +129,8 @@ class Journal:
         return self._db.executemany("INSERT INTO log VALUES(?,?)", enumerate(results, previous + 1))
 
     def commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None:
+        if not results:
+            raise InvalidError("invalid_batch")
         try:
             with _transaction(self._db):
                 before = self._db.total_changes
@@ -133,11 +144,11 @@ class Journal:
                 # A trigger can ignore an insert or change a row without raising a SQLite error.
                 if inserted.rowcount != len(results) or self._db.total_changes - before != 1 + len(results):
                     raise StorageError("unexpected_journal_changes")
-                self._after_append(previous + len(results), checkpoint)
+                self._after_append(previous + len(results), checkpoint, results)
         except sqlite3.Error:
             raise StorageError("commit_unconfirmed") from None
 
-    def _after_append(self, offset: int, checkpoint: bytes) -> None:
+    def _after_append(self, offset: int, checkpoint: bytes, results: tuple[bytes, ...]) -> None:
         """可选的存储索引与当前处理结果共用事务。"""
 
     def close(self) -> None:
@@ -150,22 +161,26 @@ class CheckpointJournal(Journal):
     def __init__(self, path: Path, identity: bytes):
         super().__init__(path, identity)
         self._checkpoint_offset = 0
+        self._checked = 0
         self._digest = sha256(identity).digest()
 
     def commit_many(self, previous: int, results: tuple[bytes, ...], checkpoint: bytes) -> None:
-        saved = self._checkpoint_offset, self._digest
+        saved = self._checkpoint_offset, self._checked, self._digest
         try:
             super().commit_many(previous, results, checkpoint)
         except BaseException:
             # The cache follows the whole transaction, including COMMIT and rollback.
-            self._checkpoint_offset, self._digest = saved
+            self._checkpoint_offset, self._checked, self._digest = saved
             raise
 
-    def _fold(self, start: int, end: int, digest: bytes) -> bytes:
-        with closing(self._iter_rows(start, end)) as rows:
-            for body in rows:
-                digest = sha256(digest + body).digest()
-        return digest
+    def rows(self, after: int, through: int) -> Iterator[bytes]:
+        # Extend the prefix during recovery. Paging an already covered range is read-only.
+        with closing(self._iter_rows(after, through)) as rows:
+            for index, body in enumerate(rows, after + 1):
+                if index == self._checked + 1:
+                    self._digest = sha256(self._digest + body).digest()
+                    self._checked = index
+                yield body
 
     def load_checkpoint(self, through: int) -> tuple[int, bytes | None]:
         try:
@@ -180,24 +195,31 @@ class CheckpointJournal(Journal):
             digest = self._fold(0, n, sha256(self._identity).digest())
             if sha256(digest + body).digest() != checksum:
                 raise FormatError("checkpoint_checksum_mismatch")
-            self._checkpoint_offset, self._digest = n, digest
+            self._checkpoint_offset = self._checked = n
+            self._digest = digest
             return n, bytes(body)
         except sqlite3.Error:
             raise StorageError("checkpoint_read") from None
 
-    def _after_append(self, offset: int, checkpoint: bytes) -> None:
+    def _after_append(self, offset: int, checkpoint: bytes, results: tuple[bytes, ...]) -> None:
+        previous = offset - len(results)
+        # Direct Store users can reopen and append without first requesting recovery rows.
+        if self._checked < previous:
+            self._digest = self._fold(self._checked, previous, self._digest)
+        for body in results:
+            self._digest = sha256(self._digest + body).digest()
+        self._checked = offset
         if offset - self._checkpoint_offset < CHECKPOINT_INTERVAL:
             return
-        digest = self._fold(self._checkpoint_offset, offset, self._digest)
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS anchor(id INTEGER PRIMARY KEY CHECK(id=1), n INTEGER NOT NULL, body BLOB NOT NULL, checksum BLOB NOT NULL) STRICT"
         )
         write_journal_index(
             self._db,
             "INSERT OR REPLACE INTO anchor VALUES(1,?,?,?)",
-            (offset, checkpoint, sha256(digest + checkpoint).digest()),
+            (offset, checkpoint, sha256(self._digest + checkpoint).digest()),
         )
-        self._checkpoint_offset, self._digest = offset, digest
+        self._checkpoint_offset = offset
 
 
 class VerifiedJournal(Journal):
@@ -225,32 +247,40 @@ class VerifiedJournal(Journal):
     def _seal(self, data: bytes) -> bytes:
         return checkpoint_seal(self._tag, self._digest, data)
 
-    def load_checkpoint(self, through: int) -> tuple[int, bytes | None]:
+    def _verify_prefix(self, through: int) -> tuple[int, bytes, bytes, bytes] | None:
+        """A revision controls reuse. Only the original seal can certify the stored bytes."""
         try:
-            if (
-                not self._tag
-                or not self._db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verified_tip'"
-                ).fetchone()
-            ):
-                return 0, None
+            if not self._db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verified_tip'"
+            ).fetchone():
+                return None
             row = self._db.execute("SELECT n,revision,body,seal FROM verified_tip WHERE id=1").fetchone()
-            if not row or not 0 < row[0] <= through:
+            if not row or type(row[0]) is not int or not 0 < row[0] <= through:
                 raise FormatError("bad_verified_tip")
             n, revision, body, seal = row
-            if revision != self._tag:
-                return 0, None
-            with closing(self._iter_rows(0, n)) as rows:
-                for i, raw in enumerate(rows, 1):
-                    self._absorb(i, raw)
-            if self._seal(body) != seal:
+            if any(type(field) is not bytes for field in (revision, body, seal)):
+                raise FormatError("bad_verified_tip")
+            digest = self._fold(0, n, sha256(self._identity).digest())
+            if checkpoint_seal(revision, digest, body) != seal:
                 raise FormatError("verified_history_changed")
-            self._anchor = n
-            return n, bytes(body)
+            return n, revision, body, digest
         except sqlite3.Error:
             raise StorageError("verified_read") from None
 
+    def load_checkpoint(self, through: int) -> tuple[int, bytes | None]:
+        verified = self._verify_prefix(through)
+        if verified is None or not self._tag or verified[1] != self._tag:
+            return 0, None
+        n, _, body, self._digest = verified
+        self._checked = self._anchor = n
+        return n, body
+
     def rows(self, after: int, through: int) -> Iterator[bytes]:
+        # Without a usable revision the host never calls load_checkpoint or confirm.
+        # Check the existing seal once, even when replay cannot create a replacement.
+        if self._scanning and not self._tag and after == 0:
+            self._verify_prefix(MAX_STAMP)
+            self._scanning = False
         with closing(self._iter_rows(after, through)) as rows:
             for i, raw in enumerate(rows, after + 1):
                 if self._scanning and self._tag:
@@ -296,6 +326,6 @@ class VerifiedJournal(Journal):
             self._checked, self._digest, self._anchor = saved
             raise
 
-    def _after_append(self, offset: int, checkpoint: bytes) -> None:
+    def _after_append(self, offset: int, checkpoint: bytes, results: tuple[bytes, ...]) -> None:
         if self._tag and offset - self._anchor >= CHECKPOINT_INTERVAL:
             self._write(offset, checkpoint)

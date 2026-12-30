@@ -50,6 +50,9 @@ class Session(Generic[S, Value, E]):
     def validate_plugins(decode: Callable[[Sample], Decoded[Value]], rules: Rules[S, Value, E]) -> None:
         """仅验证调用形式，不准备状态、不调用插件。"""
         _accepts(decode, 1)
+        validate = getattr(rules, "validate_replay", None)
+        if validate is not None:
+            _accepts(validate, 1, rules, "validate_replay")
         for name, arity in (("initial", 0), ("advance", 3)):
             try:
                 method = getattr(rules, name, None)

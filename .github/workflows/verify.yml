@@ -22,9 +22,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -r requirements-dev.txt "pluggy~=${{ matrix.pluggy }}.0"
+      - run: python -m pip install -r development-tools/requirements-dev.txt "pluggy~=${{ matrix.pluggy }}.0"
       - run: python -m pip check
-      - run: python -B -X utf8 -m tools.verify
+      - run: python -B -X utf8 development-tools/verify.py .
       - name: Check for generated files
         shell: bash
         run: |
@@ -64,7 +64,7 @@ jobs:
           python-version: "3.15"
       - name: Reopen and append across Python versions in both directions
         run: >-
-          python -B -S -X utf8 -m tools.compat_check --interpreters
+          python -B -S -X utf8 development-tools/verify.py . compat_check --interpreters
           "${{ steps.py311.outputs.python-path }}"
           "${{ steps.py312.outputs.python-path }}"
           "${{ steps.py313.outputs.python-path }}"

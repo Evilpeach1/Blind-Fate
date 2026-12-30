@@ -37,6 +37,10 @@ class HostError(RuntimeError):
     """运行层故障。以已提交的位置为准。"""
 
 
+class ContractError(InvalidError):
+    """The decoder returned a value outside its registered contract."""
+
+
 class WorkerLostError(HostError):
     """工作进程已失效。此请求未提交。"""
 

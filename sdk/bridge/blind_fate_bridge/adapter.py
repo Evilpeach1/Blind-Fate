@@ -7,7 +7,7 @@ from blind_fate_hooks.v1 import Contract
 from blind_fate_sdk import v2 as api
 
 import blind_fate as core
-from blind_fate.runtime import VersionedRules
+from blind_fate.runtime import ContractError, VersionedRules
 
 from .contracts import valid
 
@@ -35,7 +35,7 @@ class Read:
         if type(result) is not api.Reading:
             raise TypeError("expected_sdk_reading")
         if result.value is not None and not valid(self.policy, result.value):
-            raise core.InvalidError("contract_rejected")
+            raise ContractError("contract_rejected")
         return core.Decoded(result.value, result.notes)
 
 
@@ -48,14 +48,13 @@ class Apply(VersionedRules):
     def initial(self) -> Any:
         return self.plugin.rules.initial()
 
+    def validate_replay(self, value: object) -> None:
+        if not valid(self.policy, value):
+            raise core.InvalidError("historical_contract_violation")
+
     def advance(
         self, state: Any, previous: core.Observation[Any] | None, current: core.Observation[Any]
     ) -> core.Change[Any, Any]:
-        # Replay uses observations from storage and bypasses the decoder.
-        if not valid(self.policy, current.value) or (
-            previous is not None and not valid(self.policy, previous.value)
-        ):
-            raise core.InvalidError("historical_contract_violation")
         prior = observe(previous) if previous is not None else None
         try:
             result = self.plugin.rules.advance(state, prior, observe(current))

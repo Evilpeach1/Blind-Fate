@@ -1,11 +1,13 @@
 # 模块搭建与 Pluggy 插件
 
+[首页](../README.md) · [English](plugins.en.md) · [只读事件插件](#只读事件插件) · [计算模块模板](#按能力选择模板) · [宿主装配](#在宿主中选择) · [发布前自测](#发布前自测清单) · [兼容表](compatibility.md)
+
 ## 给 AI 的模块实现提示词
 
-把下面整段连同本仓库一起交给 AI。AI 必须先读取本节之后的完整规范、`docs/design.md`、相关 `tools/api/*.api` 和 `examples/report/`，再写代码。仓库规范优先于 AI 自己的猜测。
+把下面整段连同本仓库一起交给 AI。AI 必须先读取本节之后的完整规范、`docs/design.md`、`development-tools/tools/api/*.api`，再写代码。仓库规范优先于 AI 自己的猜测。
 
 ```text
-你是 Blind Fate 模块维护工程师。先逐字阅读仓库中的 docs/plugins.md、docs/design.md、相关 tools/api/*.api、sdk/blind_fate_sdk/v2.py、sdk/hooks/blind_fate_hooks/v1.py、sdk/hooks/blind_fate_hooks/events.py 和 examples/report/。不要先写代码。
+你是 Blind Fate 模块维护工程师。先逐字阅读仓库中的 docs/plugins.md、docs/design.md、development-tools/tools/api/*.api、sdk/blind_fate_sdk/v2.py、sdk/hooks/blind_fate_hooks/v1.py、sdk/hooks/blind_fate_hooks/events.py。不要先写代码。
 
 先确定交付哪些能力。独立计算模块只依赖 blind-fate-sdk>=2,<3，独立契约或事件插件只依赖 blind-fate-hooks>=1.1,<2。组合包声明实际使用的两项依赖。把计算入口和钩子入口放在各自的模块中，共用的包初始化代码不导入任何可选依赖。分别在最小环境实际导入入口并调用，组合包还要在独立宿主环境装配和重放。禁止依赖 blind-fate、blind-fate-bridge、内核私有模块或测试辅助代码。严格使用规范冻结的入口组、公开类型、字段名和函数签名，不发明别名、旧字段或兼容层。
 
@@ -15,56 +17,52 @@ decoder、ruleset 工厂必须是顶层同步无参函数。contract 入口加�
 
 事件消费者可以在显式调用期间执行文件、网络或设备操作，并自行管理进度、幂等与恢复，不能参与内核状态转换或写回内核存档。所有组件不得在导入时连接外部系统、执行外部动作或启动后台任务。直接调用 events.load 或 manager.hook 会在当前进程执行插件代码，需要进程隔离时使用独立读取命令。
 
+按每条数据流独立选择，禁止全局开关。运行模式关闭开发日志，调试模式开启开发日志。两种模式都可以开启或关闭保存进度日志，共四种组合。默认都关闭。AI 开发或调试时才启用开发日志，结束后关闭。调试已有项目须沿用原进度开关、路径、存储工厂、来源和规则身份，不能让调试改变确认、重启恢复或历史重放行为。
+宿主传产品项目根目录 root，运行层按需创建 logs/development/blind-fate.log 和 logs/progress/<流标识>.sqlite3。流标识由运行层根据 Source 生成。保留显式旧路径和存储插件，不移动旧库。保存进度日志供恢复与重放，运行时使用内存进度，启动先核验可用检查点，损坏、版本变化和显式核查按设计处理，绝不能通过提前确认或跳过核验提速。进度关闭时不建库，应用重启从头开始。产品模块自行管理业务日志。
+调试装配时由宿主将同一 DevelopmentLog 交给 connect 和 RecordingRuntime。只用已注册且唯一选中的 decoder、rules 标识和真实阶段，未知则省略。禁止从业务载荷、来源名称、异常或注记中取身份。开发日志只记加载、启停、工作进程故障和恢复、通信或契约故障及内核错误。禁止记录正常消息、逐条摘要、业务拒绝、Result、原始载荷、解码值、状态、事件内容、注记、温度等业务数据和异常正文。使用标准时间、固定故障码、有界异步写入和独立滚动。队列满只丢开发记录并计数。开发日志不参与恢复。Bridge 2.1.2 需要运行层 0.4.6。SDK 的 RejectError 始终是业务拒绝。契约校验器明确返回假时才由 Bridge 报告 contract_rejected。两者使用原回执语义，禁止依据异常文字或回执猜测拒绝原因。
+恢复时先按旧检查点的原版本和历史字节核验完整性，再决定能否复用。契约提供者、入口和校验函数的身份变化时全量重放。重放先检查解码值是否仍满足契约，包括预览以及业务拒绝过的值。诊断失败必须单独计数，禁止覆盖原异常或妨碍回收。空批次和跳号标记缺失必须在提交前拒绝。
+验收四种组合、临时流和保存进度流并存、正常流量不增加日志、标识与隐私、慢磁盘、写入失败、队列满、资源回收、异常退出、旧库兼容和性能差异。区分模拟进程中断和真实断电。
+
 自定义记录必须使用 dataclass(frozen=True, slots=True)，直接继承 object，字段全部参与初始化。禁止 bytes、float、dict、list、set、路径、句柄和自定义相等方法。记录类名、字段名和顺序属于持久化接口，结构变化必须新建 schema 和记录类型，不能修改旧 schema 或自动迁移。事件插件只能读取已提交 Result，不能影响写入者。
 
-先列出读过的文件和冻结接口，再写实现和测试，按文末清单在独立环境安装并测试自己的模块。仓库自检不会自动覆盖外部插件。在仓库外单独激活开发环境，从 Blind Fate 干净工作副本根目录依次运行 python -m pip install -r requirements-dev.txt、python -B -X utf8 -m tools.interface、python -B -X utf8 -m tools.compat_check 和 python -B -X utf8 -m tools.verify。门禁失败时修复根因，不能删断言、放宽检查或添加 noqa/type: ignore。最后报告改动文件、测试命令、真实输出、未验证事项和已知边界。不要声称完美或兼容未验证的版本。
+先列出读过的文件和冻结接口，再写实现和测试，按文末清单在独立环境安装并测试自己的模块。仓库自检不会自动覆盖外部插件。在仓库外单独激活开发环境，在仓库根目录执行 python -m pip install -r development-tools/requirements-dev.txt，运行 python -B -X utf8 development-tools/verify.py .。完整验证包含接口、回归、压力、变异和安装兼容性检查。门禁失败时修复根因，不能删断言、放宽检查或添加 noqa/type: ignore。最后报告改动文件、测试命令、真实输出、未验证事项和已知边界。不要声称完美或兼容未验证的版本。
 ```
 
 使用 SQLite 保存结果的应用可以单独增加报表、统计和导出功能。原应用照常运行。事件插件由独立读取命令在单独进程中运行，按提交顺序读取结果。安装包本身不会启用插件。
 
-## 试运行报表
+## 运行模式与调试模式
 
-在 Blind Fate 根目录打开 PowerShell。以下命令在临时目录创建独立环境，从副本安装[报表插件](../examples/report/)和所需的包。构建文件留在临时目录，原应用不受影响。
+| 模式 | 保存进度日志 | 开发日志 | 每条流的参数 |
+| --- | --- | --- | --- |
+| 运行模式 | 关 | 关 | 默认 |
+| 运行模式 | 开 | 关 | `save_progress=True` |
+| 调试模式 | 关 | 开 | `mode="debug"` |
+| 调试模式 | 开 | 开 | `mode="debug", save_progress=True` |
 
-```powershell
-$folder = Join-Path $env:TEMP ([guid]::NewGuid().ToString("N"))
-python -m venv $folder
-$python = Join-Path $folder "Scripts/python.exe"
-$events = Join-Path $folder "Scripts/blind-fate-events.exe"
-$source = Join-Path $folder "source"
-New-Item -ItemType Directory -Path $source | Out-Null
-Copy-Item -LiteralPath README.md, LICENSE, pyproject.toml, blind_fate, sdk, examples -Destination $source -Recurse
-& $python -m pip install $source "$source/sdk" "$source/sdk/hooks" "$source/sdk/bridge" "$source/examples/report"
-& $python -m pip check
-& $events list
+下例使用本页组合包模板安装的入口。宿主先选择注册名，再由 Bridge 验证唯一性和契约。开发日志记录实际选中的解码器和规则，便于核对从解码器传给规则的那一步。宿主未提供注册证据时只显示已知处理阶段。将同一个 `DevelopmentLog` 用于同项目内多个调试实例，最后关闭它。工作进程不持有该日志。
+
+```python
+from pathlib import Path
+from blind_fate import Sample, Source
+from blind_fate.runtime import DevelopmentLog, RecordingRuntime
+from blind_fate_bridge import connect
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parent
+    source = Source("demo", "local", 1, "meter", "synthetic")
+    with DevelopmentLog(root) as logger:
+        plugin = connect(source, decoder="sensor.percent", rules="sensor.percent", logger=logger)
+        with RecordingRuntime(plugin, root=root, mode="debug", save_progress=True, logger=logger) as app:
+            n = app.snapshot().offset + 1
+            app.accept(Sample(source, n, n, b"7"))
+    print(logger.diagnostic_error, logger.diagnostic_dropped)
 ```
 
-用项目自带的传感器示例在临时目录生成两条记录。已有存档时也可以直接把 `$db` 设为它的路径，跳过生成步骤。
-
-```powershell
-$db = Join-Path $folder "sensor.db"
-& $python -B -X utf8 -c "from pathlib import Path; from tests.sensor import demo; import sys; demo(Path(sys.argv[1]))" $db
-& $events run report $db --after 0
-```
-
-报表每条记录输出一行 JSON。第二条读数触发一个事件。
-
-```json
-{"offset": 2, "status": "accepted", "notes": [], "events": 1}
-```
-
-| 目的 | 命令 |
-| --- | --- |
-| 从启动时的末尾开始，等待新记录 | `& $events run report $db --follow` |
-| 读取位置 25 之后的记录，到启动时的末尾为止 | `& $events run report $db --after 25` |
-| 接着上次完成的位置继续，并等待新记录 | `& $events run report $db --after 25 --follow` |
-| 同名时指定发行包 | `& $events run report $db --distribution blind-fate-report --follow` |
-
-按 Ctrl+C 停止该插件。升级时，在这个环境安装新版本，再单独启动它。卸载示例插件使用 `& $python -m pip uninstall blind-fate-report`。其他插件可以继续运行。
+上例只有一个按次序送入数字的模拟来源。真实设备按自身协议管理序号、采样时间与断线重连。位置与来源序号可能不同。运行模式省去 `DevelopmentLog`、两处 `logger` 参数和 `mode="debug"`，保持保存进度日志设置。已安装的 SDK、hooks 与独立插件的导入约束保持不变。存储扩展的逻辑路径按其原契约传入，参见[运行层说明](design.md#运行模式与调试模式)。
 
 ## 只读事件插件
 
-只提供事件钩子时，可直接把带标记的模块作为入口。仓库里的[组合示例](../examples/report/pyproject.toml)同时提供计算能力，使用 `report = "blind_fate_report:report"` 延迟加载事件标记。以下为独立事件包的写法。
+只提供事件钩子时，可直接把带标记的模块作为入口。以下为独立事件包的写法。
 
 ```toml
 [project.entry-points."blind_fate.events.v1"]
@@ -84,7 +82,14 @@ def after_commit(result):
 
 [Pluggy](https://pluggy.readthedocs.io/en/stable/) 提供插件管理、注册和调用接口。钩子名称与参数由宿主声明。这里的 `after_commit(result)` 定义在 [blind_fate_hooks.events](../sdk/hooks/blind_fate_hooks/events.py)。`hookimpl` 和 `hookspec` 直接使用 Pluggy 的标记。事件实现须同步，并按声明签名接收 `result`。读取端允许 Pluggy 的 `wrapper`、`hookwrapper`、`tryfirst` 和 `trylast` 标记，因为它运行在独立命令中，只读取已提交结果，不能改变写者状态或提交。禁止 `specname`，Python 方法名必须与冻结的 `after_commit` 钩子名一致。计算模块和契约校验器不允许这些顺序或包装语义。
 
-每个独立命令只加载一个指定的入口。需要自己管理插件时，`blind_fate_bridge.events.load(name, distribution=...)` 返回原生 [PluginManager](https://pluggy.readthedocs.io/en/stable/api_reference.html)。直接在原应用中调用 `load` 或 `manager.hook` 会在当前进程执行插件代码。需要进程隔离时使用上面的命令。事件消费者异常会被读取命令报告，不会改变已经提交的回执或阻止写入者继续工作。
+在安装了 Bridge 和上述事件包的环境中，用独立进程读取已有 SQLite 存档。把路径替换为实际存档路径。`--after 0` 从第一条已提交结果开始，读到末尾后退出。需要继续等待新结果时追加 `--follow`。
+
+```sh
+blind-fate-events list
+blind-fate-events run report "path/to/archive.sqlite3" --after 0
+```
+
+每次 `run` 只加载一个指定的入口。需要自己管理插件时，`blind_fate_bridge.events.load(name, distribution=...)` 返回原生 [PluginManager](https://pluggy.readthedocs.io/en/stable/api_reference.html)。直接在原应用中调用 `load` 或 `manager.hook` 会在当前进程执行插件代码。需要进程隔离时使用上面的命令。事件消费者异常会被读取命令报告，不会改变已经提交的回执或阻止写入者继续工作。
 
 ## 数据和失败处理
 
@@ -220,7 +225,7 @@ def ruleset():
 - 解码工厂无参数，返回 `Decoder`。同步 `decode(frame)` 接收只读 `Frame.content`，大小 1 B–64 MiB。缺测用 `Reading(None, notes)`，结果为 `rejected/no_observation`。确定非法时抛 `RejectError`，得到 `rejected/decoder_rejected`。真实故障原样抛出，得到 `failed/decoder_failed`。禁止保留原始帧、来源对象、截图或设备句柄。解码注记最多 64 条，存于 `entry.decoded.notes`。
 - 规则工厂无参数，返回 `Ruleset`。实现 `initial()` 和 `advance(state, previous, current)`。首条、跳号、中断、拒绝、失败后 `previous` 可以为 `None`。返回 `Update(state, events, notes)`，新旧状态类型必须完全一致。状态阶段用字段表达。事件、注记均为元组。把规则注记控制在 63 条内，以便跳号时插入 `sequence_gap`。无跳号时内核允许 64 条。
 - 相同输入在独立进程中必须得到相同结果。用新值或 `dataclasses.replace` 更新状态。将时间、随机结果和外部观察显式作为输入，禁止在解码、规则或校验器中读取时钟、环境、文件、网络或设备。禁止可变全局缓存、导入即连接、后台线程、协程、生成器、标准输出和跨模块私有调用。
-- 业务拒绝只用 SDK 的 `RejectError`。禁止吞掉异常或把宿主的 `InvalidError`、`UnavailableError`、`BusyError` 当作业务拒绝。宿主的 `BusyError` 表示竞争未获处理权，`UnavailableError` 表示依赖不可用，二者均不消费该输入。详见[失败语义](design.md#limits)。
+- 业务拒绝只用 SDK 的 `RejectError`。禁止吞掉异常或把宿主的 `InvalidError`、`UnavailableError`、`BusyError` 当作业务拒绝。宿主的 `BusyError` 表示竞争未获处理权，`UnavailableError` 表示依赖不可用，二者均不消费该输入。详见[失败语义](design.md#超限与失败处理)。
 
 ### 契约和记录
 
@@ -243,11 +248,11 @@ blind-fate-modules query decoder sensor.percent
 blind-fate-modules check sensor.percent sensor.percent
 ```
 
-`query` 仅读元数据，应显示 `blind-fate-sensor`。`check` 实际装配并检查所选模块。仓库报表示例使用独立的 `sensor.level` 入口。宿主显式调用 `connect(source, decoder="sensor.percent", rules="sensor.percent")` 得到 `Plugin`，随后交给 `Runtime(plugin, path)`。新语义另选路径。未选择的模块不会执行。宿主自定义存储应使用 `Store`、`BatchStore`、`CheckpointStore` 或 `VerifiedStore`，按[检查点约定](design.md#检查点与重放)实现事务与恢复。
+`query` 仅读元数据，应显示 `blind-fate-sensor`。`check` 实际装配并检查所选模块。宿主显式调用 `connect(source, decoder="sensor.percent", rules="sensor.percent")` 得到 `Plugin`，随后交给 `Runtime(plugin, path)`。新语义另选路径。未选择的模块不会执行。宿主自定义存储应使用 `Store`、`BatchStore`、`CheckpointStore` 或 `VerifiedStore`，按[检查点约定](design.md#检查点与重放)实现事务与恢复。
 
 ### 发布前自测清单
 
-按[试运行报表](#试运行报表)安装后，在 Blind Fate 根目录执行 `& $python -B -m unittest discover -s examples/report/tests`。仓库的安装与回退检查使用开发环境中的 `python -B -X utf8 -m tools.compat_check`。外部模块作者需在自己的项目中覆盖下列场景。
+从仓库根目录调用 `python -B -X utf8 development-tools/verify.py . compat_check` 验证安装与回退。外部模块作者需在自己的项目中覆盖下列场景。
 
 1. 在仅安装发行包声明依赖的干净环境中导入各入口，并调用计算工厂。仅依赖 SDK 的独立计算包，以及仅依赖 hooks 的独立契约或事件包，应分别验证对应最小依赖环境。组合包允许同时安装 SDK 与 hooks，不要求其共享模块在缺少已声明依赖时可导入。
 2. 分别测试缺测、明确拒绝、真实故障，核对解码结果和异常类型。

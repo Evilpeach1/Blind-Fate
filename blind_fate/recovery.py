@@ -1,6 +1,6 @@
 """按历史记录重建会话。记录缺失或重放结果不一致时终止恢复。"""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .admission import Cursor, admit
 from .contracts import (
@@ -105,12 +105,17 @@ def _replay(
     result: Result[S, Value, E],
     index: int,
     limits: ValueLimits,
+    validate: Callable[[object], None] | None,
 ) -> Position[S, Value]:
     entry = result.entry
     validate_result(result, config, index, limits=limits)
     gate = admit(config, position.cursor, entry.header)
     if bool(gate.denial) != (entry.decoded is None and entry.fault is None):
         raise InvalidError("unexpected_read")
+    # A stored observation must pass its contract even if the rule originally
+    # rejected it or the source only supplied a preview.
+    if validate is not None and entry.decoded is not None and entry.decoded.value is not None:
+        validate(entry.decoded.value)
     violations: list[LimitViolation] = []
     position, actual = apply(rules, position, gate, entry, limits, violations)
     if violations and actual.status != result.status:
@@ -135,11 +140,12 @@ def rebuild(
 ) -> Position[S, Value]:
     if not natural(expected):
         raise DivergedError("invalid_length")
+    validate = getattr(rules, "validate_replay", None)
     for index, result in enumerate(history, position.cursor.offset + 1):
         if index > expected or type(result) is not Result:
             raise DivergedError(f"mismatch_at_{index}")
         try:
-            position = _replay(config, rules, position, result, index, limits)
+            position = _replay(config, rules, position, result, index, limits, validate)
         except UnavailableError:
             raise
         except ValueLimitError as exc:

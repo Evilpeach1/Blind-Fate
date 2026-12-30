@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Lock
 from time import perf_counter_ns
 from types import TracebackType
-from typing import Generic, Self
+from typing import TYPE_CHECKING, Generic, Self
 
 from blind_fate import (
     BusyError,
@@ -40,6 +40,7 @@ from .contracts import (
     CheckpointStore,
     E,
     FormatError,
+    HostError,
     Limits,
     Plugin,
     Response,
@@ -53,7 +54,10 @@ from .contracts import (
 )
 from .history import decode_result, read_rows
 from .journal import Journal
-from .worker import Worker, unpack_response
+from .worker import CONTRACT_REJECTED, Worker, unpack_response
+
+if TYPE_CHECKING:
+    from .diagnostics import Diagnostics
 
 DEFAULT_LIMITS = Limits()
 
@@ -74,7 +78,7 @@ def _check_item(item: Sample | Gap) -> None:
 
 
 class Runtime(Generic[S, V, E]):
-    """每个实例持有一个存储连接、一个工作进程和最后一次提交的位置。"""
+    """每个实例持有一个工作进程、最后确认的快照和可选的存储连接。"""
 
     def __init__(
         self,
@@ -84,13 +88,27 @@ class Runtime(Generic[S, V, E]):
         limits: Limits = DEFAULT_LIMITS,
         store_factory: Callable[[Path, bytes], Store] = Journal,
     ):
+        if path is None or not callable(store_factory):
+            raise InvalidError("invalid_runtime")
+        self._start(plugin, path, limits, store_factory)
+
+    def _start(
+        self,
+        plugin: Plugin[S, V, E],
+        path: Path | None,
+        limits: Limits,
+        store_factory: Callable[[Path, bytes], Store] | None,
+        diagnostics: "Diagnostics | None" = None,
+    ) -> None:
         if (
             type(plugin) is not Plugin
             or type(plugin.config) is not SessionConfig
             or type(limits) is not Limits
+            or (path is None) != (store_factory is None)
         ):
             raise InvalidError("invalid_runtime")
         self._plugin = plugin
+        self._diagnostics = diagnostics
         Session.validate_plugins(plugin.decode, plugin.rules)
         self._codec = Codec(plugin.records)
         self._limits = limits
@@ -106,16 +124,21 @@ class Runtime(Generic[S, V, E]):
         self._worker_replacements = 0
         self._last_replacement_error: str | None = None
         self._worker: Worker | None = None
+        self._store: Store | None = None
         with ExitStack() as stack:
-            self._store: Store = store_factory(path, identity(self._codec, plugin.config, limits.values))
-            stack.callback(self._store.close)
-            worker = Worker(plugin, limits.values)
+            if path is not None and store_factory is not None:
+                self._store = store_factory(path, identity(self._codec, plugin.config, limits.values))
+                stack.callback(self._store.close)
+            worker = self._new_worker()
             self._worker = worker
             stack.callback(worker.close)
             self._checkpoint = self._boot(plugin.config, plugin.rules)
             stack.pop_all()
 
     def _boot(self, config: SessionConfig, rules: object) -> Snapshot[S, V]:
+        if self._store is None:
+            data = self._active_worker().boot(None, (), self._limits.startup_ms)
+            return self._initial_snapshot(config, 0, None, data)
         count, head = self._store.checkpoint()
         self._validate_checkpoint(count, head)
         offset, base = 0, None
@@ -130,6 +153,16 @@ class Runtime(Generic[S, V, E]):
             offset, base = self._load_checkpoint(count)
         with read_rows(self._store, offset, count) as rows:
             data = self._active_worker().boot(head, rows, self._limits.startup_ms, base)
+        snap = self._initial_snapshot(config, count, head, data)
+        if verified is not None and revision != "":
+            verified.confirm(count, head)
+        self._startup_mode = self._replay_mode(count, offset, verified, rules, revision)
+        self._startup_replay_rows = count - offset
+        return snap
+
+    def _initial_snapshot(
+        self, config: SessionConfig, count: int, head: bytes | None, data: bytes
+    ) -> Snapshot[S, V]:
         snap = self._codec.decode(data, Snapshot)
         if (
             snap.config != config
@@ -139,10 +172,6 @@ class Runtime(Generic[S, V, E]):
             and head != data
         ):
             raise FormatError("wrong_checkpoint")
-        if verified is not None and revision != "":
-            verified.confirm(count, head)
-        self._startup_mode = self._replay_mode(count, offset, verified, rules, revision)
-        self._startup_replay_rows = count - offset
         return snap
 
     def _replay_mode(
@@ -156,6 +185,9 @@ class Runtime(Generic[S, V, E]):
             return "full_replay"
         return "verified_checkpoint" if verified is not None else "checkpoint"
 
+    def _new_worker(self) -> Worker:
+        return Worker(self._plugin, self._limits.values, debug=self._diagnostics is not None)
+
     def _active_worker(self) -> Worker:
         worker = self._worker
         if worker is None:
@@ -164,7 +196,7 @@ class Runtime(Generic[S, V, E]):
 
     def _replace_worker(self) -> None:
         self._close_worker()
-        worker = Worker(self._plugin, self._limits.values)
+        worker = self._new_worker()
         self._worker = worker
         checkpoint = self._codec.encode(self._checkpoint)
         base = self._base_checkpoint(checkpoint)
@@ -222,7 +254,7 @@ class Runtime(Generic[S, V, E]):
         try:
             self._close_worker()
         finally:
-            if not self._store_closed:
+            if self._store is not None and not self._store_closed:
                 self._store.close()
                 self._store_closed = True
 
@@ -275,7 +307,8 @@ class Runtime(Generic[S, V, E]):
         data, violation = unpack_response(self._codec, data, previous.offset + 1)
         if violation is not None:
             self._violations.append(violation)
-        split = 4 + int.from_bytes(data[:4])
+        size = int.from_bytes(data[:4])
+        split = 4 + (size & ~CONTRACT_REJECTED)
         if not 4 < split < len(data):
             raise FormatError("invalid_response")
         body, head = data[4:split], data[split:]
@@ -295,17 +328,26 @@ class Runtime(Generic[S, V, E]):
         snap = self._codec.decode(head, Snapshot)
         if not matches_snapshot(previous, item, row, snap):
             raise FormatError("wrong_tip")
+        if size & CONTRACT_REJECTED:
+            self._contract_rejected(row, violation)
+        elif row.entry.fault is not None and self._diagnostics is not None:
+            self._diagnostics.fault(row.entry.fault, row.entry.offset)
         return Response(row, snap, body, head)
 
+    def _contract_rejected(self, row: Result[S, V, E], violation: LimitViolation | None) -> None:
+        if self._diagnostics is None or row.entry.fault != "decoder_rejected" or violation is not None:
+            raise FormatError("invalid_response")
+        self._diagnostics.fault("contract_rejected", row.entry.offset)
+
     def accept(self, item: Sample | Gap) -> Result[S, V, E]:
-        """单次接纳和落盘，调用期间不会等待其他输入。"""
+        """单次接纳，调用期间不会等待其他输入。"""
         return self.accept_many((item,))[0]
 
     def _prepare(
         self, items: tuple[Sample | Gap, ...]
     ) -> tuple[tuple[Result[S, V, E], ...], tuple[bytes, ...], Snapshot[S, V], bytes]:
         rows = []
-        encoded = []
+        encoded: list[bytes] | None = [] if self._store is not None else None
         total = 0
         tip = self._checkpoint
         if len(items) > 1:
@@ -320,8 +362,9 @@ class Runtime(Generic[S, V, E]):
             if total > MAX_BATCH_BYTES:
                 raise InvalidError("batch_result_too_large")
             rows.append(response.result)
-            encoded.append(body)
-        return tuple(rows), tuple(encoded), tip, response.head
+            if encoded is not None:
+                encoded.append(body)
+        return tuple(rows), tuple(encoded) if encoded else (), tip, response.head
 
     def _check_batch(self, items: tuple[Sample | Gap, ...]) -> None:
         if type(items) is not tuple or not 1 <= len(items) <= MAX_BATCH:
@@ -332,33 +375,49 @@ class Runtime(Generic[S, V, E]):
             _check_item(item)
         if sum(len(x.content) for x in items if type(x) is Sample) > MAX_BATCH_BYTES:
             raise InvalidError("batch_input_too_large")
-        if len(items) > 1 and not isinstance(self._store, BatchStore):
+        if self._store is not None and len(items) > 1 and not isinstance(self._store, BatchStore):
             raise InvalidError("batch_not_supported")
 
+    def _recover_worker(self, error: Exception) -> None:
+        self._last_error = self._last_replacement_error = type(error).__name__
+        if self._diagnostics is not None:
+            self._diagnostics.failure("accept", error)
+        try:
+            self._replace_worker()
+        except BaseException as replacement_error:
+            self._last_error = type(replacement_error).__name__
+            if self._diagnostics is not None:
+                self._diagnostics.failure("worker", replacement_error)
+            self._stop_after_replacement_error()
+            raise
+        self._worker_replacements += 1
+        if self._diagnostics is not None:
+            self._diagnostics.lifecycle("worker", "recovered")
+
+    def _stop_after_replacement_error(self) -> None:
+        try:
+            self._stop()
+        except BaseException as close_error:
+            self._last_error = type(close_error).__name__
+            raise
+
     def accept_many(self, items: tuple[Sample | Gap, ...]) -> tuple[Result[S, V, E], ...]:
-        """只适用于已就绪的连续输入。数据库全批提交后才返回所有处理结果。"""
+        """整批确认后才返回结果。启用保存进度日志时须先完成存储提交。"""
         with self._exclusive():
             self._violations.clear()
             if self._closed:
                 raise ClosedError("runtime_closed")
-            self._check_batch(items)
+            try:
+                self._check_batch(items)
+            except InvalidError as error:
+                if self._diagnostics is not None:
+                    self._diagnostics.failure("accept", error)
+                raise
             start = perf_counter_ns()
             try:
                 rows, encoded, tip, head = self._prepare(items)
             except Exception as exc:
-                self._last_error = type(exc).__name__
-                self._last_replacement_error = type(exc).__name__
-                try:
-                    self._replace_worker()
-                    self._worker_replacements += 1
-                except BaseException as replacement_error:
-                    try:
-                        self._stop()
-                    except BaseException as close_error:
-                        self._last_error = type(close_error).__name__
-                        raise
-                    self._last_error = type(replacement_error).__name__
-                    raise
+                self._recover_worker(exc)
                 raise
             except BaseException as exc:
                 self._last_error = type(exc).__name__
@@ -366,30 +425,35 @@ class Runtime(Generic[S, V, E]):
                 raise
             middle = perf_counter_ns()
             try:
-                self._commit(encoded, head)
+                if self._store is not None:
+                    self._commit(self._store, encoded, head)
                 self._checkpoint = tip
             except BaseException as exc:
                 self._last_error = type(exc).__name__
+                if self._diagnostics is not None:
+                    self._diagnostics.failure("storage", exc)
                 self._stop_after_commit_error(exc)
                 raise
-            end = perf_counter_ns()
+            end = perf_counter_ns() if self._store is not None else middle
             self._worker_ns += middle - start
             self._storage_ns += end - middle
             self._slowest = max(self._slowest, end - start)
             self._counts.update(r.status for r in rows)
             return rows
 
-    def _commit(self, encoded: tuple[bytes, ...], head: bytes) -> None:
+    def _commit(self, store: Store, encoded: tuple[bytes, ...], head: bytes) -> None:
         if len(encoded) == 1:
-            self._store.commit(self._checkpoint.offset, encoded[0], head)
+            store.commit(self._checkpoint.offset, encoded[0], head)
             return
-        if not isinstance(self._store, BatchStore):
+        if not isinstance(store, BatchStore):
             raise InvalidError("batch_not_supported")
-        self._store.commit_many(self._checkpoint.offset, encoded, head)
+        store.commit_many(self._checkpoint.offset, encoded, head)
 
     def history(self, after: int = 0, limit: int = DEFAULT_PAGE) -> tuple[Result[S, V, E], ...]:
         """读取本实例确认过的处理结果。无自动重发。"""
         with self._exclusive():
+            if self._store is None:
+                raise HostError("history_disabled")
             if self._closed:
                 raise ClosedError("runtime_closed")
             if (

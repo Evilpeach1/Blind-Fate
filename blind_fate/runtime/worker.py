@@ -1,15 +1,16 @@
 """一次启动对应唯一子进程和管道。仅父进程读写数据库。"""
 
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, closing, contextmanager, suppress
-from dataclasses import astuple
+from dataclasses import astuple, replace
 from multiprocessing import context, get_context, parent_process
 from threading import Semaphore, Thread
 from time import perf_counter_ns
 from typing import Any, Protocol
 
 from blind_fate import (
+    Decoded,
     DivergedError,
     FullReplay,
     Gap,
@@ -25,8 +26,27 @@ from blind_fate import (
 from blind_fate.limits import MAX_RECORD_BYTES
 
 from .codec import Codec
-from .contracts import DeadlineError, FormatError, Plugin, WorkerLostError, check_commit
+from .contracts import ContractError, DeadlineError, FormatError, Plugin, WorkerLostError, check_commit
 from .deadline import ExecutionDeadline, Watchdog
+
+# Lengths are bounded to 64 MiB. The high bit marks a typed contract rejection
+# without changing the frame size, the canonical result or the stored checkpoint.
+CONTRACT_REJECTED = 1 << 31
+
+
+class _Decoder:
+    """Observe only the explicit contract exception, inside the isolated process."""
+
+    def __init__(self, decode: Callable[[Sample], Decoded[Any]]):
+        self.decode = decode
+        self.rejected = False
+
+    def __call__(self, sample: Sample) -> Decoded[Any]:
+        try:
+            return self.decode(sample)
+        except ContractError:
+            self.rejected = True
+            raise
 
 
 class Port(Protocol):
@@ -69,6 +89,7 @@ class _ReplayRules:
     def __init__(self, rules: Rules[Any, Any, Any]):
         self.initial = rules.initial
         self.advance = rules.advance
+        self.validate_replay = getattr(rules, "validate_replay", None)
 
 
 def _start(
@@ -129,27 +150,40 @@ def unpack_response(codec: Codec, data: bytes, offset: int) -> tuple[bytes, Limi
     return data[end:], LimitViolation(*fields)
 
 
-def _run(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
+def _run(
+    port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits, debug: bool
+) -> None:
     codec = Codec(plugin.records)
+    decoder = _Decoder(plugin.decode) if debug else None
+    if decoder is not None:
+        Session.validate_plugins(plugin.decode, plugin.rules)
+        plugin = replace(plugin, decode=decoder)
     with closing(_start(port, plugin, codec, limits)) as session:
         port.send_bytes(codec.encode(session.snapshot()))
         while True:
-            _evaluate_request(port, control, session, codec, port.recv())
+            _evaluate_request(port, control, session, codec, port.recv(), decoder)
 
 
 def _evaluate_request(
-    port: Port, control: Port, session: Session[Any, Any, Any], codec: Codec, request: Any
+    port: Port,
+    control: Port,
+    session: Session[Any, Any, Any],
+    codec: Codec,
+    request: Any,
+    decoder: _Decoder | None,
 ) -> None:
     ms, items = request
     for item in items:
         end = perf_counter_ns() + ms * 1_000_000
         control.send_bytes(end.to_bytes(8))
-        response = _evaluate_item(session, codec, item, end)
+        response = _evaluate_item(session, codec, item, end, decoder)
         control.send_bytes(b"")
         port.send_bytes(response)
 
 
-def _evaluate_item(session: Session[Any, Any, Any], codec: Codec, item: Any, end: int) -> bytes:
+def _evaluate_item(
+    session: Session[Any, Any, Any], codec: Codec, item: Any, end: int, decoder: _Decoder | None
+) -> bytes:
     row = session.accept(item)
     body = codec.encode(row)
     head = codec.encode(session.snapshot())
@@ -160,18 +194,24 @@ def _evaluate_item(session: Session[Any, Any, Any], codec: Codec, item: Any, end
         prefix = b"!" + len(detail).to_bytes(4) + detail
     if len(prefix) + len(body) + len(head) + 4 > MAX_RECORD_BYTES:
         raise FormatError("oversized_response")
-    response = prefix + len(body).to_bytes(4) + body + head
+    size = len(body)
+    if decoder is not None and decoder.rejected:
+        size |= CONTRACT_REJECTED
+        decoder.rejected = False
+    response = prefix + size.to_bytes(4) + body + head
     if perf_counter_ns() >= end:
         raise DeadlineError("worker_deadline")
     return response
 
 
-def serve(port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits) -> None:
+def serve(
+    port: Port, control: Port, plugin: Plugin[Any, Any, Any], limits: ValueLimits, debug: bool = False
+) -> None:
     exit_claim = Semaphore(1)
     Thread(target=_stop_if_orphaned, args=(exit_claim,), daemon=True).start()
     with closing(control), closing(port), suppress(EOFError, OSError):
         try:
-            _run(port, control, plugin, limits)
+            _run(port, control, plugin, limits, debug)
         except (EOFError, OSError):
             return
         except ValueLimitError as exc:
@@ -205,7 +245,7 @@ def _reply(port: Port) -> bytes:
 
 
 class Worker:
-    def __init__(self, plugin: Plugin[Any, Any, Any], limits: ValueLimits):
+    def __init__(self, plugin: Plugin[Any, Any, Any], limits: ValueLimits, *, debug: bool = False):
         self._process_closed = False
         ctx = get_context("spawn")
         with ExitStack() as cleanup:
@@ -217,7 +257,9 @@ class Worker:
             cleanup.callback(sender.close)
             endpoint = _WindowsPipe(remote) if os.name == "nt" else remote
             signals = _WindowsPipe(sender) if os.name == "nt" else sender
-            self._process = ctx.Process(target=serve, args=(endpoint, signals, plugin, limits), daemon=True)
+            self._process = ctx.Process(
+                target=serve, args=(endpoint, signals, plugin, limits, debug), daemon=True
+            )
             try:
                 self._process.start()
             except Exception:

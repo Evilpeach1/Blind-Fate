@@ -12,6 +12,7 @@ build/
 *.db
 *.db-*
 *.log
+/logs/
 out/
 data/
 .env

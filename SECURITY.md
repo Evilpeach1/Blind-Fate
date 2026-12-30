@@ -1,5 +1,7 @@
 # Security Policy
 
+[Project overview](README.md) · [中文](SECURITY.zh-CN.md) · [Threat model](docs/design.en.md#threat-model-and-non-goals) · [Recovery](docs/design.en.md#checkpoints-and-replay)
+
 ## Scope
 
 Security-sensitive surfaces include plugin isolation, worker IPC, record decoding, SQLite journals, replay, and resource limits.
@@ -9,6 +11,10 @@ Plugins are trusted local Python code. They may execute during activation in the
 The parent-to-worker connection uses Python object serialization and must remain private to the owning processes. Never expose it as a network or cross-user endpoint. Worker result bytes are validated before commit. Journal digests detect accidental changes and provide no authenticity guarantee against a writer that can replace both history and digests.
 
 Timeout recovery depends on the operating system successfully terminating the worker and closing its pipe endpoints. The transport uses blocking sends and receives. If termination fails while a worker keeps its endpoint open, an in-flight call can remain blocked beyond its deadline. A deadline is therefore not a bounded-return guarantee under operating-system termination failure. Deployments requiring that guarantee need an external supervisor capable of reclaiming the entire host process.
+
+## Progress and diagnostic files
+
+Protect progress databases and their backups as application data. They can contain decoded values and state needed for replay. Development logs are diagnostic files and cannot restore progress. Use synthetic inputs in reports and remove identifying information before sharing diagnostics.
 
 ## Reporting
 

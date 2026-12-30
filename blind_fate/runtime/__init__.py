@@ -6,6 +6,7 @@ from .codec import Codec
 from .contracts import (
     BatchStore,
     CheckpointStore,
+    ContractError,
     DeadlineError,
     FormatError,
     HostError,
@@ -22,6 +23,7 @@ from .contracts import (
 from .latest import Latest, Token
 
 if TYPE_CHECKING:
+    from .diagnostics import DevelopmentLog
     from .engine import Runtime
     from .fast_journal import FastVerifiedJournal
     from .journal import CheckpointJournal, VerifiedJournal
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = (
     "CheckpointJournal",
     "CheckpointStore",
+    "ContractError",
     "Codec",
     "FastVerifiedJournal",
     "VerifiedJournal",
@@ -37,6 +40,7 @@ __all__ = (
     "VersionedRules",
     "BatchStore",
     "DeadlineError",
+    "DevelopmentLog",
     "FormatError",
     "HostError",
     "Latest",
@@ -55,6 +59,10 @@ __all__ = (
 
 def __getattr__(name: str) -> object:
     """只读查询和编解码无需加载写入或进程管理代码。"""
+    if name == "DevelopmentLog":
+        from .diagnostics import DevelopmentLog
+
+        return DevelopmentLog
     if name == "Runtime":
         from .engine import Runtime
 

@@ -2,6 +2,12 @@
 
 This file is the first instruction for any agent changing this repository.
 
+## Development tools
+
+Use the matching `development-tools/` in this checkout. Install `development-tools/requirements-dev.txt` in a Python environment outside the repository. Keep temporary output outside the checkout. Production packages must remain independent of development tools.
+
+From the repository root run `python -B -X utf8 development-tools/verify.py .` for full verification. Append `context --query Session.accept` to locate a symbol, `quick` for static checks, `unittest tests.test_review` for review cases, `interface` for snapshots, `codegraph --check` for dependencies, `codegraph` to regenerate the index, `negative` for mutation tests, `bench` for measurements, or `compat_check` for isolated builds. From elsewhere use absolute paths to the runner and target. For downstream applications, modules and plugins see the [tool guide](development-tools/README.md). Inspect a project's commands before running them.
+
 ## Before editing
 
 1. Read `README.md`, `docs/design.md`, `docs/plugins.md`, and `docs/CODEGRAPH.md`.
@@ -25,7 +31,7 @@ SDK and hooks are independent contract packages and must not import kernel or ru
 - Preserve deterministic replay, byte-canonical records, offset monotonicity, and atomic result/checkpoint commits.
 - Treat public signatures, record field order, SQLite schema, IPC frame layout, and error codes as contracts.
 - A contract change requires a version or migration decision, documentation, and compatibility tests. Update API snapshots only for intentional public API changes after reviewing compatibility.
-- Prefer a new focused module or interface over expanding an orchestration module. Follow the [module registration steps](docs/module-development.md#registering-a-module) when adding modules.
+- Prefer a new focused module or interface over expanding an orchestration module. Follow the [module registration steps](development-tools/docs/module-development.md#registering-a-module) when adding modules.
 - Do not hide failures with broad exception handling or silently change old data.
 - Do not add a dependency without documenting why the standard library and existing packages are insufficient.
 
@@ -36,7 +42,7 @@ SDK and hooks are independent contract packages and must not import kernel or ru
 - Journal or codec change: canonical encoding, corruption, rollback, replay, compatibility tests, full verify.
 - Public API change: API snapshot, type check, import surface check, docs, full verify.
 - Performance change: benchmark before and after, correctness tests, and no regression in durability or replay.
-- Release change: build wheel and sdist, `twine check`, clean-environment install, and release checklist.
+- Release change: build wheel and sdist, `twine check`, clean-environment install, and the checklist in `development-tools/docs/RELEASING.md`.
 
 ## Required final report
 

@@ -1,206 +1,117 @@
-> **AI has made it possible for people who can’t code to build software. Who’s going to help them maintain it?**
-
 # Blind Fate
 
-*Follow the will of blind fate.*
+*遵从那盲目的命运。*
 
-### Maintain the software you built with AI, even if you don’t write code.
+### 让不懂代码的人，也能长期维护自己用 AI 开发的软件。
 
-[中文说明](README.zh-CN.md) · [Compatibility](docs/compatibility.md) · [Ecosystem](docs/ecosystem.md) · [A prompt to get started](#a-prompt-to-get-started) · [Quick start](#run-a-session-and-recover-it) · [Design](docs/design.md) · [Changes](CHANGELOG.md)
+[Design](docs/design.en.md) · [Plugins](docs/plugins.en.md) · [Compatibility](docs/compatibility.en.md) · [Changelog](CHANGELOG.md) · [AI rules](AGENTS.md) · [Modules](development-tools/docs/module-development.md) · [Tools](development-tools/README.en.md) · [Code map](docs/CODEGRAPH.en.md) · [Release](development-tools/docs/RELEASING.md) · [Security](SECURITY.md)<br>
+[架构设计](docs/design.md) · [插件开发](docs/plugins.md) · [版本兼容](docs/compatibility.md) · [更新记录](CHANGELOG.zh-CN.md) · [AI 规则](AGENTS.zh-CN.md) · [模块规范](development-tools/docs/module-development.zh-CN.md) · [开发工具](development-tools/README.md) · [依赖图](docs/CODEGRAPH.md) · [发布流程](development-tools/docs/RELEASING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md)
 
-## Why I built Blind Fate
+## 为什么做 Blind Fate
 
-When you first ask an AI to build something, you describe what you want. A few months later, you open a new chat with a different model and try to remember **what it absolutely must leave alone**.
+**我想让一个完全不懂编程的人，在不具备软件工程知识的情况下，也能通过 AI 开发出具有专业工程结构的软件。**
 
-Maybe it took a dozen tries to get one rule right. You remember fixing the bug, but the two sentences explaining why the fix works are buried somewhere in hundreds of messages. The new agent tells you everything still works. How do you check that if you can’t read the code?
+我希望你只需要说清楚想做什么、做成什么样。新功能该放在哪个模块，模块之间怎么配合，改完怎么检查旧功能，这些事都应该有一套现成的工程规范和工具来管。
 
-**If I deleted every chat and handed the project to another AI, could it pick up where I left off?**
+我不想每换一个 AI，就得重新教它一遍怎么维护这个项目。也不想把代码质量寄托在某个模型的工程经验、一段精心编写的提示词，或一份迟早会丢失的聊天记录上。
 
-I built Blind Fate to give those rules a home in the project itself. Years later, you should be able to point a new agent at an example and say, “This is what broke last time. Run it again and show me what happens.”
+所以我把能由程序检查的规矩写进了 Blind Fate 的内核、接口和开发工具里。内核会检查每一步的输入和结果。AI 要是让内核直接依赖某个应用的插件，依赖检查就会指出是哪一行。要是改了公开接口，验证工具也会列出改动前后的差异。
 
-## What does the next agent need?
+**即使删掉所有聊天记录，这些规矩也还在项目里。**
 
-Blind Fate is a Python state kernel. It processes inputs in order and can record what happened at each step. Your application supplies the rules.
+## 我想搭建的生态
 
-Say Claude helped you build an alarm system with Blind Fate. Months later, you ask Codex how often the alarm went off last week. Show it how to read the saved records in SQLite and which field identifies an alarm. It can then write a separate reporting plugin without touching the code that decides when the alarm goes off.
+我希望有一天，你告诉 AI 想做一个软件，或者给现有软件加个功能，它会先找找有没有合适的模块。能直接用的，就接进来。还缺哪一块，就按公开接口把那一块写出来。
 
-| Question | Where to look |
-| --- | --- |
-| Where does the new feature go? | Read the [plugin guide](docs/plugins.md), look at the [report plugin](examples/report/) or [try it out](docs/plugins.md#试运行报表). |
-| Which interfaces can I use? What depends on this module? | The [public signatures](tools/api/) list parameters and return types. The [dependency graph](docs/CODEGRAPH.md) shows how the kernel modules fit together. |
-| Does the app still behave the same way? | Run the [tests](tests/) for specific cases and [replay saved history](tests/replay_demo.py) to check past results one step at a time. |
+比如，你为一款游戏做了战绩统计。后来做第二款游戏，只要两款游戏都能提供这个模块需要的对局结果，同一套统计功能就能接着用。复用一个已经验证过的模块，既能缩短开发周期，也能减少 AI 反复阅读和改写代码时消耗的 token。
 
-Someone still has to write down why a rule exists. I’d ask the agent to leave a runnable example in the project and a sentence or two explaining why the result is right. Those files will still be there when you start a new chat.
+我希望 Blind Fate 的内核始终专心做好少数基础工作，保持公开接口和行为稳定。插件和应用模块可以由不同的人独立开发、测试和发布。
 
-## A prompt to get started
+现在已有两个独立扩展，都采用 MIT 许可。
 
-Give your coding agent access to your project and the Blind Fate repository. Replace the last line with what you want to build.
+- [`blind-fate-compat`](https://github.com/Evilpeach1/blind-fate-compat) 把已有的纯 Python 状态逻辑接入 SDK v2，方便老项目逐步接入。
+- [`blind-fate-store-postgresql`](https://github.com/Evilpeach1/blind-fate-store-postgresql) 让多个进程或主机共用 PostgreSQL 存储。插件 0.1.1 目前支持内核 0.4.3 和 0.4.4。
+
+[查看扩展兼容范围](docs/compatibility.md#独立插件的已验证组合) · [开发自己的模块](docs/plugins.md)
+
+## 邀请你一起建设 Blind Fate
+
+你花了几天才调好的一个小模块，也许正是另一个人找了很久的东西。哪怕目前只有你一个人在用，我也很想邀请你把它分享出来。
+
+如果你写过插件、适配器或存储后端，欢迎在 [Issues](https://github.com/Evilpeach1/Blind-Fate/issues) 里贴一个例子，讲讲它解决了什么问题、接入时哪一步最费劲。如果已经准备好了示例和测试，也欢迎直接[提交 PR](https://github.com/Evilpeach1/Blind-Fate/pulls)。
+
+如果你不会写代码，我同样想听听你的经历。上一次让 AI 加功能时，它把哪个原本好用的地方改坏了？你是怎么发现的？把当时的操作和你期望的结果写下来，就能帮我们设计一个以后每次改动都能重复检查的例子。
+
+## 内核介绍
+
+Blind Fate 是一个只依赖 Python 标准库的确定性状态内核。程序员可以直接在自己的应用里使用它，无需接入 AI。
+
+在一款回合制游戏里，玩家这一步能不能走、走完轮到谁，由你写的规则决定。内核按顺序处理每一步，给规则传入当前状态和观察值，返回新的状态和事件。
+
+- **测试和实际运行共用一套规则。** 用 `Session` 在内存里跑测试，需要进程隔离和存档时，把同一套规则交给 `Runtime`。
+- **结果和进度一起保存。** 内置 SQLite 存储把一批结果和最新快照放在同一个事务里提交。写入中断后，应用可以从最后一次成功提交的位置继续。
+- **重放能定位第一次出现差异的地方。** 改过代码后，在相同配置下完整重放旧存档的副本，可以查出从哪一步开始结果变了。历史里没出现过的情况，还需要单独写测试。
+
+### 性能实测
+
+| 场景 | 测试规模 | 平均吞吐量 |
+| --- | ---: | ---: |
+| 内存计算，状态为单个整数 | 50,000 条 | 36,129 条/秒 |
+| 内存计算，状态为 64 个整数的元组 | 50,000 条 | 28,385 条/秒 |
+| 独立工作进程计算，SQLite 逐条提交 | 200 条 | 68.8 条/秒 |
+| 独立工作进程计算，SQLite 每批提交 32 条 | 1,600 条 | 999.3 条/秒 |
+
+每条结果都要立即落盘时，单次提交平均用时 14.5 毫秒。如果手头已有 32 条输入，整批提交平均用时 32.0 毫秒，吞吐量约为逐条提交的 **14.5 倍**。同一批的结果会在整批提交成功后一起返回。
+
+打开一份含 **10 万条记录** 的 SQLite 存档时，`VerifiedJournal` 启动耗时中位数为 **1.08 秒**，`FastVerifiedJournal` 为 **0.42 秒**。两者都使用与规则版本匹配的检查点，恢复出的状态相同。快速启动省去了对早期记录的逐条核验，适用于可信存档。
+
+以上是 2026-12-30 在 Windows 10、CPython 3.12.0、SQLite 3.42.0 上的单机测试。规则只做整数累加，SQLite 使用 `DELETE` 日志模式和 `EXTRA` 同步级别。启动测试各运行 6 次，未清空文件缓存。实际速度取决于业务规则、数据大小和磁盘。
+
+[运行最小示例](docs/design.md#最小示例) · [查看基准脚本](development-tools/tools/bench.py) · [了解快速启动的条件](docs/design.md#从已核验的最新提交快启)
+
+## 给 AI 的第一条消息
+
+复制这句话发给 AI，把方括号里的内容换成自己的需求。
 
 ```text
-I want to use Blind Fate to maintain this Python project. I don’t write code.
-Explain changes using examples I can check myself.
-
-Read README.md, docs/plugins.md, docs/design.md and examples/report/ first.
-Look at my project. Tell me what already works, where you plan to make changes
-and which behaviors should stay the same. Ask me about any unclear business rules.
-
-Use a separate module and public interfaces where possible.
-If you need to change the kernel, explain why first.
-Before editing, capture an example of the current behavior.
-Afterward, run the tests and show me the actual results.
-If saved history is available, replay a copy. Tell me what you haven’t verified.
-
-Leave the agreed rules, relevant file paths and test commands in the app’s docs
-so the next agent can pick up the work.
-
-Here’s what I want to do…
+我不会写代码，想用 Blind Fate 长期维护这个项目，请帮我实现【你需要的功能】。
 ```
 
-For a specific module, give the agent the [full implementation prompt in Chinese](docs/plugins.md#给-ai-的模块实现提示词).
+## 给现有应用加模块
 
-## What replay catches and what it misses
-
-In the [sensor example](tests/sensor.py), the alarm goes off after **two consecutive readings** above 100. The app reads 101, restarts, then reads 102. The alarm should go off on the second reading.
-
-Suppose the agent changes the rule to fire on the first high reading. Both versions end with the alarm on and exactly one alert in the report. The total looks right, but the timing is wrong. By default, when you reopen the journal with the same session identity, Blind Fate replays the saved readings under the new rule. The very first result differs, so Blind Fate refuses to open the journal.
-
-Now change only `> 100` to `>= 100`. Replay passes because both readings exceed 100. It takes another test with 100 and 101 to catch the extra equals sign.
-
-Run both experiments from the repository root with CPython 3.11 through 3.15 and SQLite. The [demo](tests/replay_demo.py) prints its results in Chinese. It needs no extra packages and removes its temporary database on exit.
+在干净的源码副本根目录安装内核、SDK、钩子和桥接层，再查看当前环境能找到哪些模块。
 
 ```sh
-python -B -X utf8 -m tests.replay_demo
+python -m pip install . ./sdk ./sdk/hooks ./sdk/bridge
+python -m pip check
+blind-fate-modules list
 ```
 
-## The ecosystem I want to build
+只开发解码器或规则，可以单独安装 SDK。只写契约或事件插件，可以单独安装 hooks。宿主按名称和接口代际选择模块，缺少实现或同名实现有多个时，装配会停止。
 
-I want Blind Fate to stay dependable as the projects around it grow. The kernel should do a small set of jobs well and keep its contracts stable. Versioned SDKs give plugins and application modules clear ways to add capabilities. Storage backends, compatibility layers, reports, and project-specific features can grow as separate parts of one ecosystem.
+[模块开发指南](docs/plugins.md) · [只读报表插件示例](docs/plugins.md#只读事件插件)
 
-When you describe a feature to an AI, it should be able to look for a module that already fits or build one against the right SDK contract. The new capability can join the application while the kernel stays steady. That gives each project room to grow without asking the core to absorb every new idea.
+## 安全与适用范围
 
-Two extensions are already available. [`blind-fate-compat`](https://github.com/Evilpeach1/blind-fate-compat) helps move existing pure Python state logic onto SDK v2. [`blind-fate-store-postgresql`](https://github.com/Evilpeach1/blind-fate-store-postgresql) adds shared PostgreSQL storage for multiple writers. Their current compatibility limits and installation details are on the [ecosystem page](docs/ecosystem.md). Both packages use the MIT License.
+只加载你信任的插件。工作进程可以隔离崩溃，帮助程序从超时中恢复，但插件仍有当前系统账户的权限。报告安全问题时请使用[私下报告渠道](SECURITY.zh-CN.md#报告安全问题)，并用模拟数据复现。
 
-## Build it with me
+内置 SQLite 每份存档只允许一个写入者。已提交的历史只追加，恢复和查询依赖这些记录，请勿直接删改。存档可能包含业务数据，备份和副本也需要保护。完整性检查能发现意外损坏，但无法防范有权同时改写历史和摘要的人。
 
-I would like this ecosystem to grow with people who build and use it. If you are working on a plugin, adapter, storage backend, or an application module, you are welcome to join. A real integration story, a careful bug report, an example, or a small pull request can all move the project forward.
+游戏画面、界面、网络和设备操作由应用负责。使用外部数据库时，复制、故障切换和高可用由部署方负责。
 
-Start with the [ecosystem overview](docs/ecosystem.md) and [module guide](docs/plugins.md). Open an issue to talk through an idea, or send a pull request with a test and a runnable example. I will be glad to hear what you are trying to build and where the current contracts get in your way.
+## 参与维护
 
-## Where the project stands
+修改内核前，请先读 [AI 开发规则](AGENTS.zh-CN.md) 和[模块开发规范](development-tools/docs/module-development.zh-CN.md)。修复问题时，先留下一个能复现它的测试。提交 PR 时，写清楚改动前后的结果，以及哪些旧行为已经核对过。
 
-Blind Fate is [MIT licensed](LICENSE). Its built-in SQLite journal is local and allows one writer per journal. The [PostgreSQL extension](https://github.com/Evilpeach1/blind-fate-store-postgresql) lets multiple processes or hosts write to the same PostgreSQL database and schema. Database replication, high availability, and failover remain deployment responsibilities.
+在仓库外创建并激活 Python 虚拟环境，然后从仓库根目录运行以下命令。
 
-The project is still young. The demo shows what happens when an alarm rule changes. How much work this saves over years of switching between agents is still an open question. If you’ve handed a project from one agent to another, [tell me what made the handoff difficult](https://github.com/Evilpeach1/Blind-Fate/issues).
-
-## Run a session and recover it
-
-Use CPython 3.11 through 3.15. The built-in journal and reader require SQLite 3.37.0 or later. Check the linked version with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. For the AI guide, examples and tests, use a full repository checkout.
-
-Activate a fresh virtual environment outside the repository. From the root of a separate source copy, run `python -m pip install .` and `python -m pip check`. Local builds can leave `build/` and `*.egg-info/` directories that fail repository checks. The core and runtime use only the standard library.
-
-Save this as `quickstart.py` outside the checkout and run `python quickstart.py`. The first result is computed in memory. The writer then commits the same input to a temporary file. Reopening the file checks the history before returning the saved state.
-
-```python
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from blind_fate import Change, Decoded, Sample, Session, SessionConfig, Source
-from blind_fate.runtime import Plugin, Runtime
-
-
-def decode(sample):
-    return Decoded(int(sample.content))
-
-
-class Total:
-    def initial(self):
-        return 0
-
-    def advance(self, state, previous, current):
-        return Change(state + current.value, (current.value,))
-
-
-if __name__ == "__main__":
-    source = Source("run", "local", 1, "meter", "synthetic")
-    config = SessionConfig(source, "total.v1")
-    item = Sample(source, 1, 10, b"7")
-    session = Session(config, decode, Total())
-    expected = session.accept(item)
-    session.close()
-    plugin = Plugin(config, decode, Total())
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "total.db"
-        with Runtime(plugin, path) as writer:
-            committed = writer.accept(item)
-            assert committed == expected
-        with Runtime(plugin, path) as restored:
-            assert restored.history() == (expected,)
-            print(committed.status, restored.snapshot().state, committed.events)
+```sh
+python -m pip install -r development-tools/requirements-dev.txt
+python -B -X utf8 development-tools/verify.py . context --query Session.accept
+python -B -X utf8 development-tools/verify.py . quick
+python -B -X utf8 development-tools/verify.py .
 ```
 
-Expected output is `accepted 7 (7,)`. Keep worker entry points importable and launch the runtime under the main guard. Replace the temporary path with a persistent one for real data and continue with a new sequence number.
+`quick` 只做静态检查，最后一条命令运行完整验证。涉及性能的改动，用 `python -B -X utf8 development-tools/verify.py . bench` 在相同条件下复测。
 
-Each `Decoded.value` can contain 65,536 nodes by default. To double that, import `ValueLimits` from `blind_fate` and set `values = ValueLimits(decoded_nodes=131_072)`. Pass `limits=values` to `Session` and its recovery methods. For `Runtime`, import `Limits` from `blind_fate.runtime` and pass `limits=Limits(values=values)`. Start a new journal for custom limits and reopen it with the same settings. Call `limit_violations()` after processing to see usage and paths. The [limits table](docs/design.md#limits) covers initial state, new state, events, their combined budget and nesting depth.
-
-## Choose an input path
-
-| Path | Guarantee | Application responsibility |
-| --- | --- | --- |
-| `Latest` | One replaceable frame, one successful claim before expiry | Call `latest.claim(token)` immediately before acting. Drop the result if it returns false. |
-| `Session` | Deterministic transitions for pure rules, with the old state preserved on failure | Keep history and snapshots if recovery is needed. Retry a busy call in order. |
-| `Runtime` | The caller receives results only after a successful commit. A batch of 1–32 inputs commits together. | Reopen and check the last committed offset after a storage error. Deduplicate external actions by event ID. |
-
-Send replaceable frames to `Latest`. Reserve `Runtime` for events that must survive a restart. Replay checks stored observations without calling the decoder or publishing events. An independent reader can deliver a committed event again after a restart.
-
-### Choose how much to record
-
-The existing `Runtime(plugin, path)` keeps a journal for recovery. To control diagnostic logging, instantiate `RecordingRuntime` with one of these modes when the application starts.
-
-| Mode | What it writes |
-| --- | --- |
-| `debug` | Every confirmed result as JSON at INFO, plus operation errors at ERROR. |
-| `errors` | Error diagnostics only. |
-| `off` | No diagnostics. |
-
-```python
-import logging
-from logging.handlers import RotatingFileHandler
-
-from blind_fate.runtime import RecordingRuntime
-
-logger = logging.getLogger("myapp.blind_fate")
-logger.setLevel(logging.INFO)
-handler = RotatingFileHandler(
-    "blind-fate.log", maxBytes=1_048_576, backupCount=2, encoding="utf-8", delay=True
-)
-logger.addHandler(handler)
-
-with RecordingRuntime(plugin, mode="errors", logger=logger) as app:
-    result = app.accept(item)
-```
-
-The runtime never reads diagnostic logs. All three modes keep working state in memory and start a new session when the application restarts. They can replace a failed worker within the running application. Configure the logger to accept INFO to retain debug results. Raw inputs and exception text are excluded. See [recording modes](docs/design.md#记录模式).
-
-### Recover long histories
-
-The default `Journal` replays all history. For long histories, native rules without `FullReplay` can use `CheckpointJournal`. Rules from `connect()` ignore those checkpoints. For these rules, import `VerifiedJournal` from `blind_fate.runtime` and use `Runtime(plugin, path, store_factory=VerifiedJournal)`. The first reopen of a short journal may still replay everything. Once a checkpoint exists for the same replay revision, the runtime reads and verifies the rows it covers and replays only the remaining rows.
-
-For quicker startup with trusted local storage, use `Runtime(plugin, path, store_factory=FastVerifiedJournal)`. Each successful commit updates the fast checkpoint. With a matching `VersionedRules.replay_revision`, the next startup checks the checkpoint and last result without scanning older rows. The first use on an older journal and changes to the replay revision still require verification. Use `VerifiedJournal` on a copy when you want to check the complete history. See [fast startup](docs/design.md#从已核验的最新提交快启).
-
-For a nonempty `VerifiedJournal`, `writer.stats().startup_mode` reports `verified_checkpoint` when a checkpoint was used. Both `full_replay` (missing checkpoint or changed revision) and `verified_fallback` (unknown replay revision from `connect()`) replay all rows. `startup_replay_rows` counts rows replayed, including gaps. `worker_replacements` counts successful replacements. The `startup_ms` deadline covers worker startup and replay, excluding host storage opening and checkpoint verification. See [recovery details](docs/design.md#检查点与重放).
-
-## Extend an existing application
-
-From the installation copy, run `python -m pip install . ./sdk ./sdk/hooks ./sdk/bridge`, then `python -m pip check`. Discover providers with `blind-fate-modules list`. Only explicitly selected modules run. The [report example](examples/report/) reads committed results in a separate process. Installing it leaves the writer and its database unchanged. The [plugin guide](docs/plugins.md) covers names, contracts and removal.
-
-## Scope and security
-
-Use trusted local modules. The built-in SQLite journal allows one writer per history. For multiple writers, the PostgreSQL extension requires them to share one database and schema. The worker isolates crashes and timeouts. It runs with your account's permissions. The journal checks accidental corruption and conflicting writes. It cannot defend against a writer that alters both history and checksums. Report security issues privately to the repository owner with a minimal reproducer and synthetic data.
-
-Applications own domain models, recognition, devices, rendering, game logic, UI, operations and networking. The kernel does not coordinate multiple hosts or provide cross-host database replication. The PostgreSQL extension supports multiple writers against one shared database, while database high availability and failover remain outside the kernel. There is no plugin marketplace yet.
-
-The journal is append-only. Blind Fate does not compact or delete committed history, because recovery, pages and event positions depend on a complete log. Applications that archive data must keep archived material outside the active journal and define their own retention boundary.
-
-## Contribute
-
-Use a clean checkout and a separate development environment outside it. From the checkout root, run `python -m pip install -r requirements-dev.txt`, then `python -B -X utf8 -m tools.verify`. Include a failing regression first. Review the [dependency graph](docs/CODEGRAPH.md), public signatures and [release rules](docs/design.md) before changing any contract. For reproducible local measurements use `python -B -S -m tools.bench`.
+[开发工具](development-tools/README.md) · [依赖图](docs/CODEGRAPH.md) · [发布流程](development-tools/docs/RELEASING.zh-CN.md) · [MIT 许可](LICENSE)

@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## Blind Fate 0.4.6 · V2 · P1 and Bridge 2.1.2
 
-### Blind Fate 0.4.5 · V2 · P1
+- Select run or debug mode and save progress independently for each `RecordingRuntime`. Both logs default to off. A temporary session no longer constructs a store or accumulates encoded rows for storage. It retains the validated in-memory snapshot for worker replacement.
+- Use `logs/progress/<source digest>.sqlite3` for managed progress and `logs/development/blind-fate.log` for bounded, asynchronous development logging. Existing `Runtime` paths, Store protocols, SDK, hooks and SQLite format 2 remain unchanged. No files move on upgrade or rollback.
+- **Privacy change.** Debug output has no per-result records or business fields. It reports lifecycle and coordination failures only. Handlers run asynchronously. Inspect `diagnostic_error` and `diagnostic_dropped` after close. Callers that need confirmed results can read their saved history. The previous `errors` option still restricts output to errors.
+- Bridge 2.1.2 requires runtime 0.4.6 and accepts an optional logger during `connect`. It raises `ContractError` for a failed contract check. The high bit of the internal response length identifies this exception in debug mode without modifying stored results. Restart the host and workers together. Only names selected from installed registration metadata identify the decoder and rules. Log files never supply recovery inputs.
+- Append checkpoints using already validated bytes. Normal appends no longer query prior log rows. Use `python -B -X utf8 development-tools/verify.py .` for the complete checks.
+- Check the stored prefix with its original seal before changing replay revisions. Include the selected contract provider, entry point and validator in the replay identity. Keep the original database identity. Validate historical values before rules can classify business rejections, including previews.
+- Reject empty storage batches and incomplete sequence-gap acknowledgments before committing. Count synchronous reporting errors through `DevelopmentLog.handle_error` without changing cleanup or the caller's exception.
+- Keep verification, tests, API snapshots and installation fixtures in `development-tools/` alongside the tested revision. CI needs one checkout. The runner also supports version 1 downstream project manifests, native commands and optional JSON Lines checks. No runtime or stored data migration is needed.
+
+## Blind Fate 0.4.5 · V2 · P1
 
 See the [compatibility table](docs/compatibility.md) for package versions, interface generations, and tested combinations.
 

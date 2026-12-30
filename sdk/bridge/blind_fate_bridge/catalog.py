@@ -89,8 +89,8 @@ def _entries(dist: Distribution, group: str | None, distribution: str | None) ->
         if not selected or not dist.name or not dist.version:
             return ()
         return selected
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-        getLogger(__name__).warning("Skipping invalid package metadata: %s", exc)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        getLogger(__name__).warning("Skipping invalid package metadata")
         return ()
 
 

@@ -1,5 +1,6 @@
 """Explicit, local Pluggy registration. No global plugin scanning or hook invocation per frame."""
 
+from importlib.metadata import EntryPoint
 from inspect import isfunction
 from typing import Any
 
@@ -34,11 +35,11 @@ def _resolve(schema: str, manager: pluggy.PluginManager) -> Contract:
     return contract
 
 
-def resolve(schema: str) -> Contract:
+def resolve(schema: str) -> tuple[Contract, EntryPoint]:
     entry = registration.select(GROUP, schema, "module")
     try:
         manager = registration.load(entry, PROJECT, Specification)
-        return _resolve(schema, manager)
+        return _resolve(schema, manager), entry
     except ModuleError:
         raise
     except Exception as exc:

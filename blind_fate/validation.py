@@ -263,6 +263,8 @@ def matches_snapshot(
         return False
     if gate.denial and row.notes != (gate.denial,):
         return False
+    if gate.jumped and row.status == "accepted" and row.notes[:1] != ("sequence_gap",):
+        return False
     previous = None
     if row.status == "accepted" and row.entry.decoded is not None and gate.point is not None:
         previous = Observation(old.config, gate.point, row.entry.decoded.value)

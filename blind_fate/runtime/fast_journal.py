@@ -38,9 +38,10 @@ class FastVerifiedJournal(VerifiedJournal):
             if not row or type(row[0]) is not int or not 0 < row[0] <= through:
                 raise FormatError("fast_checkpoint_mismatch")
             n, revision, digest, tail = row
-            if n < through or revision != self._tag:
+            if n < through:
+                self._verify_prefix(through)
                 return 0, None
-            return self._match(through, digest, tail)
+            return self._match(through, revision, digest, tail)
         except sqlite3.Error as error:
             raise StorageError("fast_checkpoint_read") from error
 
@@ -50,7 +51,7 @@ class FastVerifiedJournal(VerifiedJournal):
         self._anchor = 0
         return offset, body
 
-    def _match(self, through: int, digest: bytes, tail: bytes) -> tuple[int, bytes | None]:
+    def _match(self, through: int, tag: bytes, digest: bytes, tail: bytes) -> tuple[int, bytes | None]:
         row = self._db.execute(
             "SELECT n,revision,body,seal,(SELECT snap FROM tip WHERE id=1 AND n=?),"
             "(SELECT body FROM log WHERE n=?) FROM verified_tip WHERE id=1",
@@ -59,8 +60,9 @@ class FastVerifiedJournal(VerifiedJournal):
         if not row:
             raise FormatError("fast_checkpoint_mismatch")
         n, revision, body, seal, head, last = row
-        if revision != self._tag:
+        if revision != tag:
             # An older host may have re-verified the same history under another revision.
+            self._verify_prefix(through)
             return 0, None
         if (
             n != through
@@ -68,20 +70,29 @@ class FastVerifiedJournal(VerifiedJournal):
             or body != head
             or type(digest) is not bytes
             or len(digest) != 32
-            or checkpoint_seal(self._tag, digest, body) != seal
+            or type(tag) is not bytes
+            or checkpoint_seal(tag, digest, body) != seal
             or type(last) is not bytes
             or sha256(last).digest() != tail
         ):
             raise FormatError("fast_checkpoint_mismatch")
+        if tag != self._tag:
+            self._verify_prefix(through)
+            return 0, None
         self._digest = digest
         self._checked = self._anchor = through
         return through, body
 
-    def _write(self, n: int, data: bytes) -> None:
-        super()._write(n, data)
+    def _read_tail(self, n: int) -> bytes:
+        # Only startup confirmation of an older or reverified journal needs this lookup.
         row = self._db.execute("SELECT body FROM log WHERE n=?", (n,)).fetchone()
         if not row or type(row[0]) is not bytes:
             raise FormatError("fast_checkpoint_mismatch")
+        return row[0]
+
+    def _write(self, n: int, data: bytes, last: bytes | None = None) -> None:
+        super()._write(n, data)
+        tail = self._read_tail(n) if last is None else last
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS fast_tip_v1("
             "id INTEGER PRIMARY KEY CHECK(id=1),n INTEGER NOT NULL,revision BLOB NOT NULL,"
@@ -90,9 +101,9 @@ class FastVerifiedJournal(VerifiedJournal):
         write_journal_index(
             self._db,
             "INSERT OR REPLACE INTO fast_tip_v1 VALUES(1,?,?,?,?)",
-            (n, self._tag, self._digest, sha256(row[0]).digest()),
+            (n, self._tag, self._digest, sha256(tail).digest()),
         )
 
-    def _after_append(self, offset: int, checkpoint: bytes) -> None:
+    def _after_append(self, offset: int, checkpoint: bytes, results: tuple[bytes, ...]) -> None:
         if self._tag:
-            self._write(offset, checkpoint)
+            self._write(offset, checkpoint, results[-1])
