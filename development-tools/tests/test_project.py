@@ -36,6 +36,17 @@ class Projects(TestCase):
             json.dumps({"kind": "module", "language": "C++", "version": 1, **settings}), "utf8"
         )
 
+    def test_root_alias_resolves_before_project_path_checks(self):
+        alias = self.root / ".." / self.root.name
+        self.save()
+        (self.root / "reader.rs").write_text("fn Entry() {}", "utf8")
+        project.run(alias, "context", ["--query", "Entry"])
+        self.assertIn("reader.rs:1 ", self.output.getvalue())
+        (self.root.parent / "outside").write_text("private", "utf8")
+        self.save(components={"../outside": []})
+        with self.assertRaisesRegex(ValueError, "expected a path within project"):
+            project.run(alias, "context", ["--query", "private"])
+
     def test_native_cli_preserves_arguments_and_uses_selected_directory(self):
         result = self.cli(
             "init",

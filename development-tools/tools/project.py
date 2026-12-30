@@ -272,6 +272,8 @@ def plan(config, command):
 
 
 def run(root, command, args):
+    # Direct callers can pass an alias such as a Windows short temporary path.
+    root = root.resolve(strict=True)
     if command == "init":
         return init(root, args)
     if not (root / FILE).is_file():
